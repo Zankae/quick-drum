@@ -38,4 +38,16 @@ export const ICONS = {
   plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
 
   close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>`,
+
+  sineWave: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12c2-6 4.5-6 6.5 0s4.5 6 6.5 0 4-6 6 0"/></svg>`,
+
+  waveSine: `<svg viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M2 8C5 1.5 9 1.5 12 8s7 6.5 10 0"/></svg>`,
+
+  waveTriangle: `<svg viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8 7 2.5 17 13.5 22 8"/></svg>`,
+
+  waveSaw: `<svg viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12.5 12 3.5v9l10-9"/></svg>`,
+
+  waveSquare: `<svg viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12.5V3.5h10v9h10v-9"/></svg>`,
+
+  waveNoise: `<svg viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8 4.5 3.5 7 12.5 9.5 4 12 13 14.5 3 17 11.5 19.5 5 22 8"/></svg>`,
 };

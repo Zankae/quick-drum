@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Quick Drum — Pad Sampler &amp; Looper</title>
-  <meta name="description" content="Minimalist 3x3 iPad drum pad sampler and DAW loop station PWA with sample import, envelope shaping, presets, and WAV export." />
+  <meta name="description" content="Minimalist 3x3 iPad drum pad sampler, 3-oscillator drum synth, and DAW loop station PWA with sample import, envelope shaping, presets, and WAV export." />
 
   <!-- PWA & iPadOS Standalone App Configuration -->
   <meta name="theme-color" content="#111214" />
@@ -26,19 +26,35 @@
   <link rel="stylesheet" href="./css/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <div class="app-shell" id="app-shell" data-view="pads">
     <!-- Minimal Hardware Header -->
     <header class="top-bar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <span></span><span></span><span></span>
-          <span></span><span></span><span></span>
-          <span></span><span></span><span></span>
-        </span>
+        <nav class="view-nav" aria-label="Views">
+          <button
+            type="button"
+            class="nav-btn is-active"
+            id="nav-pads-btn"
+            aria-label="Drum Pads"
+            aria-current="page"
+          >
+            <span class="brand-mark" aria-hidden="true">
+              <span></span><span></span><span></span>
+              <span></span><span></span><span></span>
+              <span></span><span></span><span></span>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="nav-btn"
+            id="nav-synth-btn"
+            aria-label="Drum Synth"
+          ></button>
+        </nav>
         <h1 class="brand-title">Quick Drum</h1>
       </div>
 
-      <div class="preset-wrapper">
+      <div class="preset-wrapper" id="preset-wrapper">
         <button
           type="button"
           class="preset-trigger"
@@ -85,85 +101,92 @@
       </div>
     </header>
 
-    <!-- Center 3x3 Perfect Square Pad Matrix -->
-    <main class="stage" aria-label="Drum Pads">
-      <div class="pad-grid" id="pad-grid"></div>
-    </main>
+    <!-- View 1: Main 3x3 Pads & DAW Looper -->
+    <div class="pads-view" id="pads-view">
+      <main class="stage" aria-label="Drum Pads">
+        <div class="pad-grid" id="pad-grid"></div>
+      </main>
 
-    <!-- Bottom DAW × Loop Pedal Transport Dock -->
-    <footer class="transport-dock" aria-label="Loop Transport">
-      <div class="timeline-strip" id="timeline-strip">
-        <canvas class="timeline-canvas" id="timeline-canvas"></canvas>
-      </div>
-
-      <div class="transport-row">
-        <div class="transport-group">
-          <button
-            type="button"
-            class="loop-trigger-btn"
-            id="loop-trigger-btn"
-            data-state="idle"
-            aria-label="Arm loop recording"
-          ></button>
-          <button
-            type="button"
-            class="t-btn"
-            id="play-pause-btn"
-            aria-label="Play"
-          ></button>
-          <button
-            type="button"
-            class="t-btn"
-            id="undo-btn"
-            aria-label="Undo"
-            disabled
-          ></button>
-          <button
-            type="button"
-            class="t-btn"
-            id="clear-btn"
-            aria-label="Clear loop"
-            disabled
-          ></button>
+      <footer class="transport-dock" aria-label="Loop Transport">
+        <div class="timeline-strip" id="timeline-strip">
+          <canvas class="timeline-canvas" id="timeline-canvas"></canvas>
         </div>
 
-        <div class="transport-group">
-          <button
-            type="button"
-            class="t-btn"
-            id="metronome-btn"
-            aria-label="Metronome"
-            aria-pressed="false"
-          ></button>
-
-          <div class="mode-pill" role="group" aria-label="Loop Timing Mode">
-            <button type="button" class="mode-opt is-active" id="mode-free-btn">FREE</button>
-            <button type="button" class="mode-opt" id="mode-sync-btn">SYNC</button>
+        <div class="transport-row">
+          <div class="transport-group">
+            <button
+              type="button"
+              class="loop-trigger-btn"
+              id="loop-trigger-btn"
+              data-state="idle"
+              aria-label="Arm loop recording"
+            ></button>
+            <button
+              type="button"
+              class="t-btn"
+              id="play-pause-btn"
+              aria-label="Play"
+            ></button>
+            <button
+              type="button"
+              class="t-btn"
+              id="undo-btn"
+              aria-label="Undo"
+              disabled
+            ></button>
+            <button
+              type="button"
+              class="t-btn"
+              id="clear-btn"
+              aria-label="Clear loop"
+              disabled
+            ></button>
           </div>
 
-          <button
-            type="button"
-            class="t-btn"
-            id="quantize-btn"
-            aria-label="Quantize"
-            aria-pressed="false"
-          >Q</button>
+          <div class="transport-group">
+            <button
+              type="button"
+              class="t-btn"
+              id="metronome-btn"
+              aria-label="Metronome"
+              aria-pressed="false"
+            ></button>
 
-          <div class="bpm-control" aria-label="Tempo BPM">
-            <button type="button" class="bpm-step" id="bpm-dec-btn" aria-label="Decrease BPM">&minus;</button>
-            <div class="bpm-display" id="bpm-display" role="button" tabindex="0" aria-label="BPM drag or tap tempo">
-              <span class="bpm-value" id="bpm-value">116</span>
-              <span class="bpm-unit">BPM</span>
+            <div class="mode-pill" role="group" aria-label="Loop Timing Mode">
+              <button type="button" class="mode-opt is-active" id="mode-free-btn">FREE</button>
+              <button type="button" class="mode-opt" id="mode-sync-btn">SYNC</button>
             </div>
-            <button type="button" class="bpm-step" id="bpm-inc-btn" aria-label="Increase BPM">+</button>
+
+            <button
+              type="button"
+              class="t-btn"
+              id="quantize-btn"
+              aria-label="Quantize"
+              aria-pressed="false"
+            >Q</button>
+
+            <div class="bpm-control" aria-label="Tempo BPM">
+              <button type="button" class="bpm-step" id="bpm-dec-btn" aria-label="Decrease BPM">&minus;</button>
+              <div class="bpm-display" id="bpm-display" role="button" tabindex="0" aria-label="BPM drag or tap tempo">
+                <span class="bpm-value" id="bpm-value">116</span>
+                <span class="bpm-unit">BPM</span>
+              </div>
+              <button type="button" class="bpm-step" id="bpm-inc-btn" aria-label="Increase BPM">+</button>
+            </div>
           </div>
         </div>
-      </div>
-    </footer>
+      </footer>
+    </div>
+
+    <!-- View 2: 3-Oscillator Drum Creator Synth -->
+    <section class="synth-view" id="synth-view" aria-label="Drum Creator Synth" hidden></section>
   </div>
 
   <!-- Pad Edit Sheet Modal (Opens on long-press of any pad) -->
   <div class="editor-backdrop" id="editor-backdrop" aria-hidden="true"></div>
+
+  <!-- Drum Synth Save Sheet Modal -->
+  <div class="save-backdrop" id="synth-save-backdrop" aria-hidden="true"></div>
 
   <!-- Subtle 1-word status pill -->
   <div class="status-pill" id="status-pill" role="status" aria-live="polite"></div>

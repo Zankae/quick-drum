@@ -6,7 +6,7 @@
 
 import { AudioEngine } from './audio/engine.js';
 import { Looper } from './audio/looper.js';
-import { downloadWavBlob, renderLoopToWav } from './audio/wav-export.js';
+import { downloadWavBlob, encodeAudioBufferToWavBlob, renderLoopToWav } from './audio/wav-export.js';
 import {
   clonePads,
   createDefaultPad,
@@ -24,6 +24,7 @@ import {
   saveSampleBlob,
   saveUserPreset,
 } from './state/storage.js';
+import { DrumSynthView } from './ui/drum-synth-view.js';
 import { ICONS } from './ui/icons.js';
 import { PadEditor } from './ui/pad-editor.js';
 import { TimelineRenderer } from './ui/timeline.js';
@@ -46,6 +47,7 @@ class QuickDrumApp {
     this.userPresets = [];
     this.soundLibrary = createDefaultSoundLibrary();
     this.activePresetId = 'basic-drums';
+    this.activeView = 'pads'; // 'pads' | 'synth'
     this.pads = clonePads(this.builtinPresets.find((p) => p.id === 'basic-drums').pads);
     this.customBuffers = new Map(); // sampleId -> AudioBuffer
     this._padElements = [];
@@ -67,6 +69,7 @@ class QuickDrumApp {
     this._initTheme();
     this._buildPadGrid();
     this._initEditor();
+    this._initSynth();
     this._initTimeline();
     this._bindGlobalEvents();
     this._renderPads();
@@ -87,6 +90,13 @@ class QuickDrumApp {
   }
 
   _cacheDOM() {
+    this.appShell = document.getElementById('app-shell');
+    this.navPadsBtn = document.getElementById('nav-pads-btn');
+    this.navSynthBtn = document.getElementById('nav-synth-btn');
+    this.padsViewEl = document.getElementById('pads-view');
+    this.synthViewEl = document.getElementById('synth-view');
+    this.synthSaveBackdrop = document.getElementById('synth-save-backdrop');
+
     this.presetTrigger = document.getElementById('preset-trigger');
     this.presetLabel = document.getElementById('preset-label');
     this.presetPopover = document.getElementById('preset-popover');
@@ -121,6 +131,7 @@ class QuickDrumApp {
     this.statusPill = document.getElementById('status-pill');
 
     // Inject crisp SVG icons
+    this.navSynthBtn.innerHTML = ICONS.sineWave;
     this.exportBtn.innerHTML = ICONS.exportWav;
     this.undoBtn.innerHTML = ICONS.undo;
     this.clearBtn.innerHTML = ICONS.clear;
@@ -150,6 +161,37 @@ class QuickDrumApp {
     }
     if (this.timeline) this.timeline.draw();
     if (this.editor && this.editor.isOpen) this.editor.drawWaveform();
+    if (this.synthView && this.activeView === 'synth') this.synthView.drawWaveform();
+  }
+
+  setView(view) {
+    if (view !== 'pads' && view !== 'synth') return;
+    if (this.activeView === view) return;
+    this.activeView = view;
+    this._closePresetPopover();
+    if (this.editor.isOpen) this.editor.close();
+    if (this.synthView.isSaveOpen) this.synthView.closeSaveModal();
+
+    this.appShell.dataset.view = view;
+    const isPads = view === 'pads';
+    this.padsViewEl.hidden = !isPads;
+    this.synthViewEl.hidden = isPads;
+
+    this.navPadsBtn.classList.toggle('is-active', isPads);
+    this.navSynthBtn.classList.toggle('is-active', !isPads);
+    if (isPads) {
+      this.navPadsBtn.setAttribute('aria-current', 'page');
+      this.navSynthBtn.removeAttribute('aria-current');
+      if (this.timeline) {
+        this.timeline.resize();
+        this.timeline.draw();
+      }
+    } else {
+      this.navSynthBtn.setAttribute('aria-current', 'page');
+      this.navPadsBtn.removeAttribute('aria-current');
+    }
+
+    this.synthView.setVisible(!isPads);
   }
 
   // =========================================================================
@@ -530,6 +572,63 @@ class QuickDrumApp {
     });
   }
 
+  _initSynth() {
+    this.synthView = new DrumSynthView({
+      containerEl: this.synthViewEl,
+      saveBackdropEl: this.synthSaveBackdrop,
+      engine: this.engine,
+      getPads: () => this.pads,
+      onDownloadWav: async (audioBuffer, name) => {
+        const blob = encodeAudioBufferToWavBlob(audioBuffer);
+        const slug = name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '') || 'drum-synth';
+        downloadWavBlob(blob, `${slug}.wav`);
+        this._showStatus('WAV');
+      },
+      onSaveToLibrary: async (audioBuffer, name) => {
+        const { sampleId } = await this._storeSynthesizedSample(audioBuffer, name);
+        const entry = {
+          id: `snd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          name: name.slice(0, 18),
+          shortLabel: name.slice(0, 14).toUpperCase(),
+          sourceType: 'custom',
+          builtinId: null,
+          sampleId,
+          color: 'amber',
+          choke: '',
+        };
+        this.soundLibrary = [...this.soundLibrary, entry];
+        await saveMeta('soundLibrary', this.soundLibrary);
+        this._showStatus('SAVED');
+      },
+      onSaveToPad: async (padIndex, audioBuffer, name) => {
+        const { sampleId } = await this._storeSynthesizedSample(audioBuffer, name);
+        const existingColor = this.pads[padIndex]?.color || 'amber';
+        this.pads[padIndex] = createDefaultPad(padIndex, {
+          name: name.slice(0, 14).toUpperCase(),
+          sourceType: 'custom',
+          sampleId,
+          color: existingColor,
+        });
+        this._renderSinglePad(padIndex);
+        this._persistWorkingKit();
+        this._showStatus('SAVED');
+      },
+    });
+  }
+
+  async _storeSynthesizedSample(audioBuffer, name) {
+    const sampleId = `smp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const wavBlob = encodeAudioBufferToWavBlob(audioBuffer);
+    const arrayBuffer = await wavBlob.arrayBuffer();
+    // Cache live AudioBuffer immediately and persist WAV bytes in IndexedDB
+    this.customBuffers.set(sampleId, audioBuffer);
+    await saveSampleBlob(sampleId, `${name}.wav`, arrayBuffer, 'audio/wav');
+    return { sampleId };
+  }
+
   async importSampleFile(padIndex, file) {
     try {
       const arrayBuffer = await file.arrayBuffer();
@@ -838,6 +937,13 @@ class QuickDrumApp {
   // =========================================================================
 
   _bindGlobalEvents() {
+    // View navigation (Pads <-> Drum Synth)
+    this.navPadsBtn.addEventListener('click', () => this.setView('pads'));
+    this.navSynthBtn.addEventListener('click', () => {
+      this.engine.unlock();
+      this.setView('synth');
+    });
+
     // Theme toggle
     this.themeBtn.addEventListener('click', () => {
       const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -948,7 +1054,15 @@ class QuickDrumApp {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (this.editor.isOpen) return;
+      if (this.editor.isOpen || this.synthView.isSaveOpen) return;
+
+      if (this.activeView === 'synth') {
+        if (e.code === 'Space') {
+          e.preventDefault();
+          this.synthView.audition();
+        }
+        return;
+      }
 
       const key = e.key.toLowerCase();
       if (key in KEY_TO_PAD) {
@@ -973,6 +1087,7 @@ class QuickDrumApp {
     });
 
     window.addEventListener('keyup', (e) => {
+      if (this.activeView !== 'pads') return;
       const key = e.key.toLowerCase();
       if (key in KEY_TO_PAD) {
         const idx = KEY_TO_PAD[key];

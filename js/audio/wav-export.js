@@ -62,6 +62,14 @@ function encodeWav16(audioBuffer, startSample, numSamples) {
 }
 
 /**
+ * Encodes an entire AudioBuffer into a 16-bit Stereo PCM .wav Blob.
+ */
+export function encodeAudioBufferToWavBlob(audioBuffer) {
+  const wavArrayBuffer = encodeWav16(audioBuffer, 0, audioBuffer.length);
+  return new Blob([wavArrayBuffer], { type: 'audio/wav' });
+}
+
+/**
  * Render loop events offline into a downloadable .wav Blob.
  */
 export async function renderLoopToWav({ loopData, pads, getPadBuffer, sampleRate = 44100 }) {
