@@ -167,6 +167,39 @@ input:focus-visible {
   color: var(--accent);
 }
 
+.nav-btn-fx {
+  position: relative;
+  width: 36px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.nav-btn-fx.is-active {
+  color: var(--accent);
+}
+
+.nav-btn-fx::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent-glow);
+  opacity: 0;
+  transform: scale(0.5);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.nav-btn-fx.has-active-fx::after {
+  opacity: 1;
+  transform: scale(1);
+}
+
 .brand-mark {
   display: grid;
   grid-template-columns: repeat(3, 4px);
@@ -206,12 +239,15 @@ input:focus-visible {
 }
 
 .pads-view[hidden],
-.synth-view[hidden] {
+.synth-view[hidden],
+.fx-view[hidden] {
   display: none !important;
 }
 
 .app-shell[data-view="synth"] .preset-wrapper,
-.app-shell[data-view="synth"] #export-wav-btn {
+.app-shell[data-view="synth"] #export-wav-btn,
+.app-shell[data-view="fx"] .preset-wrapper,
+.app-shell[data-view="fx"] #export-wav-btn {
   visibility: hidden;
   pointer-events: none;
 }
@@ -447,6 +483,7 @@ input:focus-visible {
    ========================================================================== */
 
 .stage {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
@@ -454,9 +491,76 @@ input:focus-visible {
   display: grid;
   place-items: center;
   padding: clamp(14px, 2.8vmin, 32px);
+  overflow: hidden;
+}
+
+/* Crimson Delete Overlay framing the blank area outside the 3x3 grid */
+.trash-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(circle at center, rgba(224, 67, 62, 0.12) 20%, rgba(224, 67, 62, 0.36) 100%);
+  box-shadow:
+    inset 0 0 0 2px rgba(224, 67, 62, 0.72),
+    inset 0 0 46px rgba(224, 67, 62, 0.28);
+  transition: opacity 180ms var(--ease-snappy);
+}
+
+[data-theme="light"] .trash-overlay {
+  background:
+    radial-gradient(circle at center, rgba(212, 49, 44, 0.1) 20%, rgba(212, 49, 44, 0.28) 100%);
+  box-shadow:
+    inset 0 0 0 2px rgba(212, 49, 44, 0.68),
+    inset 0 0 40px rgba(212, 49, 44, 0.2);
+}
+
+.stage.is-trash-zone .trash-overlay {
+  opacity: 1;
+}
+
+.trash-overlay-icon {
+  position: absolute;
+  left: 50%;
+  top: 28px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(224, 67, 62, 0.24);
+  border: 1.5px solid rgba(255, 108, 102, 0.78);
+  color: #FF7570;
+  box-shadow: 0 8px 24px rgba(224, 67, 62, 0.38);
+  transform: translate(-50%, -50%) scale(0.72);
+  transition:
+    transform 210ms var(--ease-spring),
+    left 140ms var(--ease-snappy),
+    top 140ms var(--ease-snappy);
+}
+
+[data-theme="light"] .trash-overlay-icon {
+  background: rgba(212, 49, 44, 0.16);
+  border-color: rgba(198, 40, 35, 0.76);
+  color: #C62823;
+  box-shadow: 0 6px 18px rgba(212, 49, 44, 0.22);
+}
+
+.stage.is-trash-zone .trash-overlay-icon {
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.trash-overlay-icon svg {
+  width: 20px;
+  height: 20px;
 }
 
 .pad-grid {
+  position: relative;
+  z-index: 2;
   width: min(100cqw, 100cqh, 660px);
   height: min(100cqw, 100cqh, 660px);
   display: grid;
@@ -469,10 +573,19 @@ input:focus-visible {
   border: 1px solid var(--hairline);
   box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.25), 0 1px 0 rgba(255, 255, 255, 0.04);
   touch-action: none;
+  transition: border-color 180ms ease, box-shadow 200ms var(--ease-snappy);
 }
 
 [data-theme="light"] .pad-grid {
   box-shadow: inset 0 2px 8px rgba(25, 27, 30, 0.08), 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.stage.is-trash-zone .pad-grid {
+  border-color: rgba(224, 67, 62, 0.75);
+  box-shadow:
+    0 0 0 2px rgba(224, 67, 62, 0.52),
+    0 0 32px rgba(224, 67, 62, 0.3),
+    inset 0 2px 10px rgba(0, 0, 0, 0.25);
 }
 
 /* Individual MPC Hardware Pad */
@@ -518,6 +631,164 @@ input:focus-visible {
 
 .pad.is-loaded.is-pressed {
   background: var(--pad-loaded-bg-active);
+}
+
+/* Halfway through 2s hold (1s–2s): Drag-to-Move / Trash unlocked */
+.pad.is-drag-ready {
+  transform: translateY(-2px) scale(1.022);
+  border-color: color-mix(in srgb, var(--pad-led) 70%, var(--hairline-strong));
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.38),
+    inset 0 0 0 1px color-mix(in srgb, var(--pad-led) 48%, transparent);
+  transition: transform 180ms var(--ease-spring), box-shadow 180ms ease, border-color 160ms ease;
+}
+
+.pad.is-drag-ready .pad-hold-ring circle.ring-progress {
+  stroke-width: 3;
+}
+
+/* Live iOS-style Pad Reorder Transitions */
+.pad-grid.is-dragging-pad .pad {
+  transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    border-color 180ms ease,
+    box-shadow 200ms ease;
+}
+
+.pad.is-drag-origin {
+  background: transparent !important;
+  border: 1.5px dashed var(--hairline-strong) !important;
+  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.2) !important;
+}
+
+.pad.is-drag-origin > * {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.pad.is-swap-shifted {
+  z-index: 4;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.36);
+}
+
+/* Floating Elevated Drag Ghost */
+.pad-drag-ghost {
+  position: fixed;
+  z-index: 180;
+  pointer-events: none;
+  border-radius: 14px;
+  padding: clamp(10px, 2.4vmin, 18px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  background: var(--pad-empty-bg);
+  border: 1px solid var(--pad-empty-border);
+  box-shadow: var(--pad-empty-shadow);
+  --pad-led: var(--accent);
+  will-change: transform, opacity;
+  transition:
+    box-shadow 180ms ease,
+    border-color 160ms ease,
+    background 160ms ease;
+}
+
+.pad-drag-ghost.is-loaded {
+  background: var(--pad-loaded-bg);
+  border-color: var(--pad-loaded-border);
+}
+
+.pad-drag-ghost.is-lifted {
+  border-color: color-mix(in srgb, var(--pad-led) 72%, var(--hairline-strong));
+  box-shadow:
+    0 24px 54px rgba(0, 0, 0, 0.54),
+    0 6px 18px rgba(0, 0, 0, 0.3),
+    inset 0 0 0 1.5px color-mix(in srgb, var(--pad-led) 58%, transparent);
+}
+
+[data-theme="light"] .pad-drag-ghost.is-lifted {
+  box-shadow:
+    0 20px 44px rgba(25, 27, 30, 0.26),
+    0 6px 14px rgba(25, 27, 30, 0.14),
+    inset 0 0 0 1.5px color-mix(in srgb, var(--pad-led) 68%, transparent);
+}
+
+.pad-drag-ghost.is-over-trash {
+  border-color: var(--signal-rec);
+  box-shadow:
+    0 18px 42px rgba(224, 67, 62, 0.42),
+    inset 0 0 0 1.5px var(--signal-rec),
+    inset 0 0 28px rgba(224, 67, 62, 0.32);
+}
+
+.pad-drag-ghost.is-settling {
+  transition:
+    transform 185ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 185ms ease,
+    border-color 185ms ease;
+}
+
+.pad-drag-ghost.is-vanishing {
+  transition: transform 175ms ease-in, opacity 175ms ease-in;
+  opacity: 0;
+}
+
+.pad-drag-ghost .pad-index {
+  font-size: 11px;
+}
+
+.pad-drag-ghost.is-loaded .pad-index {
+  color: var(--ink-secondary);
+}
+
+.pad-drag-ghost .pad-choke {
+  font-size: 9.5px;
+}
+
+.pad-drag-ghost .pad-name {
+  font-size: 13px;
+}
+
+.pad-drag-ghost .pad-led {
+  width: 7px;
+  height: 7px;
+  background: color-mix(in srgb, var(--pad-led) 82%, var(--bg-well));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--pad-led) 55%, transparent);
+}
+
+.pad-drag-ghost:not(.is-loaded) .pad-led {
+  background: var(--bg-well);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+.pad-drag-trash-badge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(224, 67, 62, 0.9);
+  color: #FFFFFF;
+  box-shadow: 0 4px 16px rgba(224, 67, 62, 0.5);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.6);
+  transition: opacity 140ms ease, transform 180ms var(--ease-spring);
+  z-index: 3;
+}
+
+.pad-drag-trash-badge svg {
+  width: 17px;
+  height: 17px;
+}
+
+.pad-drag-ghost.is-over-trash .pad-drag-trash-badge {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
 }
 
 /* Subtle Hardware Rim Light on Audio Hit (Live or Looper Playback) */
@@ -1636,27 +1907,65 @@ input:focus-visible {
   }
 
   .top-bar {
-    grid-template-columns: auto 1fr auto;
-    gap: 8px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 6px;
     height: 52px;
-    padding: 0 10px;
+    padding: 0 8px;
+  }
+
+  .view-nav {
+    height: 34px;
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .nav-btn {
+    width: 30px;
+    height: 28px;
+  }
+
+  .nav-btn-fx {
+    width: 32px;
+    font-size: 9.5px;
+  }
+
+  .nav-btn svg {
+    width: 16px;
+    height: 16px;
   }
 
   .top-actions {
-    gap: 5px;
+    gap: 4px;
   }
 
   .top-actions .icon-btn {
-    width: 34px;
-    height: 34px;
+    width: 32px;
+    height: 32px;
+  }
+
+  .top-actions .icon-btn svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .preset-wrapper {
+    width: 100%;
+    max-width: 164px;
   }
 
   .preset-trigger {
-    min-width: 112px;
-    max-width: 100%;
+    width: 100%;
+    min-width: 0;
     height: 34px;
-    font-size: 12px;
-    padding: 0 10px 0 12px;
+    font-size: 11.5px;
+    gap: 6px;
+    padding: 0 8px 0 10px;
+  }
+
+  .preset-trigger > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .stage {
@@ -3119,5 +3428,373 @@ input:focus-visible {
     width: min(292px, calc(100vw - 36px));
   }
 }
+
+/* ==========================================================================
+   View 3: 6-Module Master FX Rack (Fits One Screen on iPad & Phone)
+   ========================================================================== */
+
+.fx-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  padding: clamp(12px, 2.2vmin, 24px) clamp(14px, 2.6vw, 28px) max(14px, env(safe-area-inset-bottom, 0px));
+  overflow: hidden;
+}
+
+.fx-grid {
+  width: min(100%, 1080px);
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: clamp(10px, 1.8vmin, 16px);
+}
+
+.fx-card {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1.4vmin, 14px);
+  padding: clamp(12px, 1.8vmin, 18px);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 6px 18px rgba(0, 0, 0, 0.22);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+[data-theme="light"] .fx-card {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 4px 12px rgba(25, 27, 30, 0.07);
+}
+
+.fx-card.is-active {
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--hairline-strong));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 8px 22px rgba(0, 0, 0, 0.28),
+    0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+[data-theme="light"] .fx-card.is-active {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 6px 16px rgba(25, 27, 30, 0.09),
+    0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.fx-card:not(.is-active) .fx-knobs {
+  opacity: 0.44;
+  transition: opacity 180ms ease;
+}
+
+.fx-card.is-active .fx-knobs {
+  opacity: 1;
+  transition: opacity 180ms ease;
+}
+
+.fx-card:not(.is-active) .fx-mode-pill {
+  opacity: 0.62;
+}
+
+.fx-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.fx-power-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  border: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.fx-power-btn:hover {
+  color: var(--ink-primary);
+}
+
+.fx-power-btn.is-on {
+  color: var(--ink-primary);
+  border-color: var(--hairline-strong);
+}
+
+.fx-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+  opacity: 0.35;
+  flex: 0 0 auto;
+  transition: background-color 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+}
+
+.fx-power-btn.is-on .fx-led {
+  background: var(--accent);
+  opacity: 1;
+  box-shadow: 0 0 8px var(--accent-glow);
+}
+
+/* Reel-to-Reel / Cassette Tape Mode Switch */
+.fx-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  border: 1px solid var(--hairline);
+  transition: opacity 160ms ease;
+}
+
+.fx-mode-opt {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  color: var(--ink-muted);
+  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+
+.fx-mode-opt:hover {
+  color: var(--ink-primary);
+}
+
+.fx-mode-opt.is-active {
+  background: var(--btn-bg-hover);
+  color: var(--accent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+}
+
+[data-theme="light"] .fx-mode-opt.is-active {
+  box-shadow: 0 1px 2px rgba(25, 27, 30, 0.14);
+}
+
+/* 2x2 Rotary Knob Grid Inside Each FX Module */
+.fx-knobs {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  justify-items: center;
+  gap: 6px 4px;
+}
+
+.knob-cell.is-fx {
+  gap: 4px;
+}
+
+.knob-cell.is-fx .knob-dial {
+  width: 58px;
+  height: 58px;
+}
+
+.knob-cell.is-fx .knob-cap {
+  width: 38px;
+  height: 38px;
+}
+
+.knob-cell.is-fx .knob-pointer {
+  top: 5px;
+  height: 10px;
+  transform-origin: 1px 13px;
+}
+
+/* iPad Portrait & Narrow Tablets (2 columns x 3 rows) */
+@media (max-width: 820px) {
+  .fx-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Phone Layout (<= 680px: 2x3 compact rack on one screen, zero scroll) */
+@media (max-width: 680px) {
+  .fx-view {
+    padding: 8px 10px max(8px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .fx-grid {
+    gap: 8px;
+  }
+
+  .fx-card {
+    padding: 9px 9px 7px;
+    gap: 6px;
+    border-radius: var(--radius-md);
+  }
+
+  .fx-header {
+    padding-bottom: 6px;
+    gap: 4px;
+  }
+
+  .fx-power-btn {
+    height: 24px;
+    padding: 0 7px 0 6px;
+    gap: 5px;
+    font-size: 9.5px;
+    letter-spacing: 0.06em;
+  }
+
+  .fx-led {
+    width: 6px;
+    height: 6px;
+  }
+
+  .fx-mode-pill {
+    height: 24px;
+    padding: 2px;
+  }
+
+  .fx-mode-opt {
+    height: 18px;
+    padding: 0 5px;
+    font-size: 8.5px;
+    letter-spacing: 0.05em;
+  }
+
+  .fx-knobs {
+    gap: 4px 2px;
+  }
+
+  .knob-cell.is-fx {
+    gap: 2px;
+  }
+
+  .knob-cell.is-fx .knob-dial {
+    width: 44px;
+    height: 44px;
+  }
+
+  .knob-cell.is-fx .knob-cap {
+    width: 28px;
+    height: 28px;
+  }
+
+  .knob-cell.is-fx .knob-pointer {
+    top: 4px;
+    height: 7px;
+    transform-origin: 1px 9px;
+  }
+
+  .knob-cell.is-fx .knob-label {
+    font-size: 8.5px;
+    letter-spacing: 0.06em;
+  }
+
+  .knob-cell.is-fx .knob-readout {
+    font-size: 8.5px;
+    height: 11px;
+    line-height: 11px;
+  }
+}
+
+/* Shorter Phone Screens (e.g. iPhone SE 375x667) */
+@media (max-width: 680px) and (max-height: 700px) {
+  .fx-view {
+    padding: 6px 8px max(6px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .fx-grid {
+    gap: 6px;
+  }
+
+  .fx-card {
+    padding: 6px 7px 5px;
+    gap: 3px;
+  }
+
+  .fx-header {
+    padding-bottom: 4px;
+  }
+
+  .fx-power-btn {
+    height: 22px;
+    padding: 0 6px 0 5px;
+    font-size: 9px;
+  }
+
+  .fx-mode-pill {
+    height: 22px;
+  }
+
+  .fx-mode-opt {
+    height: 16px;
+    padding: 0 4px;
+    font-size: 8px;
+  }
+
+  .knob-cell.is-fx {
+    gap: 1px;
+  }
+
+  .knob-cell.is-fx .knob-dial {
+    width: 34px;
+    height: 34px;
+  }
+
+  .knob-cell.is-fx .knob-cap {
+    width: 22px;
+    height: 22px;
+  }
+
+  .knob-cell.is-fx .knob-pointer {
+    top: 3px;
+    height: 6px;
+    transform-origin: 1px 7px;
+  }
+
+  .knob-cell.is-fx .knob-label,
+  .knob-cell.is-fx .knob-readout {
+    font-size: 8px;
+    height: 10px;
+    line-height: 10px;
+  }
+}
+
+@media (max-width: 380px) {
+  .nav-btn {
+    width: 28px;
+  }
+
+  .nav-btn-fx {
+    width: 30px;
+    font-size: 9px;
+  }
+
+  .top-actions .icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .fx-card {
+    padding: 7px 6px 5px;
+  }
+}
+
 
 

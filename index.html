@@ -50,6 +50,12 @@
             id="nav-synth-btn"
             aria-label="Drum Synth"
           ></button>
+          <button
+            type="button"
+            class="nav-btn nav-btn-fx"
+            id="nav-fx-btn"
+            aria-label="Master FX"
+          >FX</button>
         </nav>
         <h1 class="brand-title">Quick Drum</h1>
       </div>
@@ -109,7 +115,10 @@
 
     <!-- View 1: Main 3x3 Pads & DAW Looper -->
     <div class="pads-view" id="pads-view">
-      <main class="stage" aria-label="Drum Pads">
+      <main class="stage" id="pad-stage" aria-label="Drum Pads">
+        <div class="trash-overlay" id="trash-overlay" aria-hidden="true">
+          <span class="trash-overlay-icon" id="trash-overlay-icon"></span>
+        </div>
         <div class="pad-grid" id="pad-grid"></div>
       </main>
 
@@ -186,6 +195,9 @@
 
     <!-- View 2: 3-Oscillator Drum Creator Synth -->
     <section class="synth-view" id="synth-view" aria-label="Drum Creator Synth" hidden></section>
+
+    <!-- View 3: 6-Module Master FX Rack -->
+    <section class="fx-view" id="fx-view" aria-label="Master FX" hidden></section>
   </div>
 
   <!-- Pad Edit Sheet Modal (Opens on long-press of any pad) -->

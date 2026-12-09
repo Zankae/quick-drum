@@ -4,6 +4,7 @@
  * and bit-identical OfflineAudioContext WAV export.
  */
 
+import { cloneMasterFx, createDefaultMasterFx, MasterFxRack } from './master-fx.js';
 import { createReverbImpulse, renderBuiltinSound } from './synth-drums.js';
 
 const reversedCache = new WeakMap();
@@ -344,6 +345,8 @@ export class AudioEngine {
   constructor() {
     this.ctx = null;
     this.masterInput = null;
+    this.masterFx = null;
+    this.masterFxState = createDefaultMasterFx();
     this.reverbInput = null;
     this.echoInput = null;
     this.echoDelayNode = null;
@@ -360,18 +363,23 @@ export class AudioEngine {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     this.ctx = new AudioCtx({ latencyHint: 'interactive' });
 
-    // Master Peak Limiter so dense overdubs remain punchy & clip-free
+    // Master Peak Limiter so dense overdubs & hot FX remain punchy & clip-free
     this.limiter = this.ctx.createDynamicsCompressor();
     this.limiter.threshold.value = -2.0;
     this.limiter.knee.value = 6.0;
     this.limiter.ratio.value = 12.0;
     this.limiter.attack.value = 0.002;
     this.limiter.release.value = 0.085;
+    this.limiter.connect(this.ctx.destination);
+
+    // 6-Stage Master FX Bus Rack (2-Band EQ -> Tape -> Comp -> Filter -> Space -> Dub)
+    this.masterFx = new MasterFxRack(this.ctx, this.bpm);
+    this.masterFx.applyState(this.masterFxState, true);
+    this.masterFx.output.connect(this.limiter);
 
     this.masterInput = this.ctx.createGain();
     this.masterInput.gain.value = 0.92;
-    this.masterInput.connect(this.limiter);
-    this.limiter.connect(this.ctx.destination);
+    this.masterInput.connect(this.masterFx.input);
 
     // Shared Studio Room Reverb Send Bus
     this.reverbInput = this.ctx.createGain();
@@ -389,11 +397,21 @@ export class AudioEngine {
     return this.ctx;
   }
 
+  setMasterFx(nextState, immediate = false) {
+    this.masterFxState = cloneMasterFx(nextState);
+    if (this.masterFx) {
+      this.masterFx.applyState(this.masterFxState, immediate);
+    }
+  }
+
   setBpm(bpm) {
     this.bpm = bpm;
     if (this.echoDelayNode && this.ctx) {
       const dottedEighth = Math.max(0.08, Math.min(1.5, (60 / bpm) * 0.75));
       this.echoDelayNode.delayTime.setTargetAtTime(dottedEighth, this.ctx.currentTime, 0.04);
+    }
+    if (this.masterFx) {
+      this.masterFx.setBpm(bpm);
     }
   }
 
@@ -485,7 +503,7 @@ export class AudioEngine {
   }
 
   /**
-   * Crisp wooden/hardware metronome click — never routed to WAV export.
+   * Crisp wooden/hardware metronome click — bypasses Master FX and WAV export.
    */
   scheduleMetronomeClick(time, isDownbeat) {
     const ctx = this.ensureContext();
@@ -505,7 +523,7 @@ export class AudioEngine {
     gain.gain.linearRampToValueAtTime(0, when + 0.028);
 
     osc.connect(gain);
-    gain.connect(this.masterInput);
+    gain.connect(this.limiter);
     osc.start(when);
     osc.stop(when + 0.032);
   }

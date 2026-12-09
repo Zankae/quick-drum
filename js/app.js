@@ -6,6 +6,7 @@
 
 import { AudioEngine } from './audio/engine.js';
 import { Looper } from './audio/looper.js';
+import { cloneMasterFx, createDefaultMasterFx } from './audio/master-fx.js';
 import { downloadWavBlob, encodeAudioBufferToWavBlob, renderLoopToWav } from './audio/wav-export.js';
 import {
   deletePublicSoundFromGitHub,
@@ -34,13 +35,15 @@ import {
 } from './state/storage.js';
 import { DrumSynthView } from './ui/drum-synth-view.js';
 import { ICONS } from './ui/icons.js';
+import { MasterFxView } from './ui/master-fx-view.js';
 import { PadEditor } from './ui/pad-editor.js';
 import { SyncModal } from './ui/sync-modal.js';
 import { TimelineRenderer } from './ui/timeline.js';
 
 const THEME_STORAGE_KEY = 'quick-drum-theme';
-const HOLD_DELAY_MS = 160;
-const HOLD_DURATION_MS = 380;
+const HOLD_DELAY_MS = 180;
+const HOLD_DRAG_UNLOCK_MS = 1000;
+const HOLD_EDIT_MS = 2000;
 const HOLD_CIRCUMFERENCE = 113.1; // 2 * PI * 18
 
 const KEY_TO_PAD = {
@@ -58,14 +61,17 @@ class QuickDrumApp {
     this.publicSoundLibrary = []; // Synced from GitHub sounds/manifest.json
     this.hiddenPublicIds = new Set();
     this.activePresetId = 'basic-drums';
-    this.activeView = 'pads'; // 'pads' | 'synth'
+    this.activeView = 'pads'; // 'pads' | 'synth' | 'fx'
     this.pads = clonePads(this.builtinPresets.find((p) => p.id === 'basic-drums').pads);
+    this.masterFxState = createDefaultMasterFx();
     this.customBuffers = new Map(); // sampleId -> AudioBuffer
     this._padElements = [];
     this._hitTimers = new Map();
     this._statusTimer = null;
     this._tapTimes = [];
     this._isExporting = false;
+    this._padDrag = null;
+    this._pendingDragFinish = null;
 
     this.looper = new Looper({
       engine: this.engine,
@@ -82,6 +88,7 @@ class QuickDrumApp {
     this._initSync();
     this._initEditor();
     this._initSynth();
+    this._initFx();
     this._initTimeline();
     this._bindGlobalEvents();
     this._renderPads();
@@ -105,8 +112,10 @@ class QuickDrumApp {
     this.appShell = document.getElementById('app-shell');
     this.navPadsBtn = document.getElementById('nav-pads-btn');
     this.navSynthBtn = document.getElementById('nav-synth-btn');
+    this.navFxBtn = document.getElementById('nav-fx-btn');
     this.padsViewEl = document.getElementById('pads-view');
     this.synthViewEl = document.getElementById('synth-view');
+    this.fxViewEl = document.getElementById('fx-view');
     this.synthSaveBackdrop = document.getElementById('synth-save-backdrop');
     this.syncBackdrop = document.getElementById('sync-backdrop');
 
@@ -122,6 +131,9 @@ class QuickDrumApp {
     this.themeBtn = document.getElementById('theme-toggle-btn');
     this.themeColorMeta = document.querySelector('meta[name="theme-color"]');
 
+    this.padStageEl = document.getElementById('pad-stage');
+    this.trashOverlayEl = document.getElementById('trash-overlay');
+    this.trashOverlayIconEl = document.getElementById('trash-overlay-icon');
     this.padGridEl = document.getElementById('pad-grid');
     this.timelineStrip = document.getElementById('timeline-strip');
     this.timelineCanvas = document.getElementById('timeline-canvas');
@@ -148,6 +160,7 @@ class QuickDrumApp {
     this.navSynthBtn.innerHTML = ICONS.sineWave;
     this.exportBtn.innerHTML = ICONS.exportWav;
     this.syncBtn.innerHTML = `${ICONS.cloud}<span class="sync-dot" aria-hidden="true"></span>`;
+    this.trashOverlayIconEl.innerHTML = ICONS.clear;
     this.undoBtn.innerHTML = ICONS.undo;
     this.clearBtn.innerHTML = ICONS.clear;
     this.metroBtn.innerHTML = ICONS.metronome;
@@ -180,8 +193,9 @@ class QuickDrumApp {
   }
 
   setView(view) {
-    if (view !== 'pads' && view !== 'synth') return;
+    if (view !== 'pads' && view !== 'synth' && view !== 'fx') return;
     if (this.activeView === view) return;
+    if (this._padDrag) this._finishPadDrag(true);
     this.activeView = view;
     this._closePresetPopover();
     if (this.editor.isOpen) this.editor.close();
@@ -189,28 +203,38 @@ class QuickDrumApp {
 
     this.appShell.dataset.view = view;
     const isPads = view === 'pads';
+    const isSynth = view === 'synth';
+    const isFx = view === 'fx';
+
     this.padsViewEl.hidden = !isPads;
-    this.synthViewEl.hidden = isPads;
+    this.synthViewEl.hidden = !isSynth;
+    this.fxViewEl.hidden = !isFx;
 
     this.navPadsBtn.classList.toggle('is-active', isPads);
-    this.navSynthBtn.classList.toggle('is-active', !isPads);
+    this.navSynthBtn.classList.toggle('is-active', isSynth);
+    this.navFxBtn.classList.toggle('is-active', isFx);
+
+    this.navPadsBtn.removeAttribute('aria-current');
+    this.navSynthBtn.removeAttribute('aria-current');
+    this.navFxBtn.removeAttribute('aria-current');
+
     if (isPads) {
       this.navPadsBtn.setAttribute('aria-current', 'page');
-      this.navSynthBtn.removeAttribute('aria-current');
       if (this.timeline) {
         this.timeline.resize();
         this.timeline.draw();
       }
-    } else {
+    } else if (isSynth) {
       this.navSynthBtn.setAttribute('aria-current', 'page');
-      this.navPadsBtn.removeAttribute('aria-current');
+    } else {
+      this.navFxBtn.setAttribute('aria-current', 'page');
     }
 
-    this.synthView.setVisible(!isPads);
+    this.synthView.setVisible(isSynth);
   }
 
   // =========================================================================
-  // 3x3 Square Pad Grid & Multi-Touch / Hold-to-Edit Gestures
+  // 3x3 Square Pad Grid & Multi-Touch / 2s Hold-to-Edit + Drag-Move / Trash
   // =========================================================================
 
   _buildPadGrid() {
@@ -260,13 +284,13 @@ class QuickDrumApp {
       if (!holdState) return;
       if (holdState.rafId) window.cancelAnimationFrame(holdState.rafId);
       holdState = null;
-      padEl.classList.remove('is-holding');
+      padEl.classList.remove('is-holding', 'is-drag-ready');
       ringProgress.style.strokeDashoffset = String(HOLD_CIRCUMFERENCE);
     };
 
     const startHoldTracking = (pointerId, startX, startY) => {
       cancelHold();
-      // Do not interrupt active recording / overdub performance with edit sheet
+      // Do not interrupt active recording / overdub performance with edit sheet or drag
       if (
         this.looper.state === 'recording' ||
         this.looper.state === 'closing' ||
@@ -276,7 +300,18 @@ class QuickDrumApp {
       }
 
       const startTime = performance.now();
-      holdState = { pointerId, startX, startY, startTime, rafId: null };
+      holdState = {
+        pointerId,
+        startX,
+        startY,
+        curX: startX,
+        curY: startY,
+        dragUnlocked: false,
+        unlockX: startX,
+        unlockY: startY,
+        startTime,
+        rafId: null,
+      };
 
       const tick = (now) => {
         if (!holdState || holdState.pointerId !== pointerId) return;
@@ -284,18 +319,32 @@ class QuickDrumApp {
 
         if (elapsed >= HOLD_DELAY_MS) {
           padEl.classList.add('is-holding');
-          const progress = Math.min(1, (elapsed - HOLD_DELAY_MS) / HOLD_DURATION_MS);
+          const progress = Math.min(1, elapsed / HOLD_EDIT_MS);
           ringProgress.style.strokeDashoffset = String(HOLD_CIRCUMFERENCE * (1 - progress));
+        }
 
-          if (progress >= 1) {
-            cancelHold();
-            activePointers.delete(pointerId);
-            padEl.classList.remove('is-pressed');
-            this.engine.releasePad(index);
-            this.editor.open(index);
-            return;
+        // Second half of 2-second hold (1000ms–2000ms): unlock drag-to-move / drag-to-trash
+        if (!holdState.dragUnlocked && elapsed >= HOLD_DRAG_UNLOCK_MS) {
+          holdState.dragUnlocked = true;
+          holdState.unlockX = holdState.curX;
+          holdState.unlockY = holdState.curY;
+          padEl.classList.add('is-drag-ready');
+          if (navigator.vibrate) {
+            try {
+              navigator.vibrate(12);
+            } catch (_) {}
           }
         }
+
+        if (elapsed >= HOLD_EDIT_MS) {
+          cancelHold();
+          activePointers.delete(pointerId);
+          padEl.classList.remove('is-pressed');
+          this.engine.releasePad(index);
+          this.editor.open(index);
+          return;
+        }
+
         holdState.rafId = window.requestAnimationFrame(tick);
       };
 
@@ -304,7 +353,13 @@ class QuickDrumApp {
 
     padEl.addEventListener('pointerdown', (e) => {
       if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+      if (this._padDrag) return;
       e.preventDefault();
+
+      // If a previous drop settle animation is still finishing, commit it immediately
+      if (this._pendingDragFinish) {
+        this._pendingDragFinish();
+      }
 
       this._closePresetPopover();
       this.engine.unlock();
@@ -326,11 +381,30 @@ class QuickDrumApp {
 
     padEl.addEventListener('pointermove', (e) => {
       if (!holdState || holdState.pointerId !== e.pointerId) return;
-      const dx = e.clientX - holdState.startX;
-      const dy = e.clientY - holdState.startY;
-      if (dx * dx + dy * dy > 324) {
-        // Finger moved > 18px; cancel hold-to-edit
+      holdState.curX = e.clientX;
+      holdState.curY = e.clientY;
+
+      if (!holdState.dragUnlocked) {
+        const dx = e.clientX - holdState.startX;
+        const dy = e.clientY - holdState.startY;
+        if (dx * dx + dy * dy > 324) {
+          // Finger moved > 18px during first second; cancel hold
+          cancelHold();
+        }
+        return;
+      }
+
+      // Second half of hold (1s–2s): intentional drag lifts the pad for reorder or trash
+      const udx = e.clientX - holdState.unlockX;
+      const udy = e.clientY - holdState.unlockY;
+      const sdx = e.clientX - holdState.startX;
+      const sdy = e.clientY - holdState.startY;
+      if (udx * udx + udy * udy >= 64 || sdx * sdx + sdy * sdy >= 144) {
         cancelHold();
+        activePointers.delete(e.pointerId);
+        padEl.classList.remove('is-pressed');
+        this.engine.releasePad(index);
+        this._startPadDrag(index, e);
       }
     });
 
@@ -350,14 +424,15 @@ class QuickDrumApp {
     padEl.addEventListener('pointerup', endPointer);
     padEl.addEventListener('pointercancel', endPointer);
 
-    // Prevent context menu on long press (iPadOS Safari / desktop right-click)
+    // Prevent context menu on touch long-press (only allow desktop mouse right-click shortcut)
     padEl.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      cancelHold();
-      this.editor.open(index);
+      if (e.button === 2 && !holdState && !this._padDrag) {
+        this.editor.open(index);
+      }
     });
 
-    // Keyboard accessibility on focused pad (Enter = hit, E = edit)
+    // Keyboard accessibility on focused pad (Enter = hit)
     padEl.addEventListener('keydown', (e) => {
       if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
@@ -385,6 +460,356 @@ class QuickDrumApp {
         await this.importSampleFile(index, file);
       }
     });
+  }
+
+  _startPadDrag(originIdx, startEvent) {
+    if (this._pendingDragFinish) {
+      this._pendingDragFinish();
+    }
+
+    const originEl = this._padElements[originIdx];
+    const pad = this.pads[originIdx];
+    if (!originEl || !pad) return;
+
+    const padRects = this._padElements.map((el) => el.getBoundingClientRect());
+    const originRect = padRects[originIdx];
+    const gridRect = this.padGridEl.getBoundingClientRect();
+    const stageRect = this.padStageEl.getBoundingClientRect();
+
+    // Build floating elevated pad ghost
+    const ghost = document.createElement('div');
+    const loaded = pad.sourceType !== 'empty';
+    const colorSpec = PAD_COLORS.find((c) => c.id === pad.color) || PAD_COLORS[0];
+    ghost.className = `pad-drag-ghost${loaded ? ' is-loaded' : ''}`;
+    ghost.style.setProperty('--pad-led', `var(${colorSpec.cssVar})`);
+    ghost.style.left = `${originRect.left}px`;
+    ghost.style.top = `${originRect.top}px`;
+    ghost.style.width = `${originRect.width}px`;
+    ghost.style.height = `${originRect.height}px`;
+
+    const displayNum = String(PAD_DISPLAY_NUMBERS[originIdx]).padStart(2, '0');
+    ghost.innerHTML = `
+      <div class="pad-top">
+        <span class="pad-index">${displayNum}</span>
+        <span class="pad-status">
+          <span class="pad-choke${loaded && pad.choke ? ' is-visible' : ''}">${loaded && pad.choke ? pad.choke : ''}</span>
+          <span class="pad-led"></span>
+        </span>
+      </div>
+      <div class="pad-drag-trash-badge" aria-hidden="true">${ICONS.clear}</div>
+      <div class="pad-bottom">
+        <span class="pad-name">${loaded ? pad.name || '' : ''}</span>
+      </div>
+    `;
+    document.body.appendChild(ghost);
+
+    originEl.classList.add('is-drag-origin');
+    this.padGridEl.classList.add('is-dragging-pad');
+
+    const grabOffsetX = startEvent.clientX - originRect.left;
+    const grabOffsetY = startEvent.clientY - originRect.top;
+
+    const onMove = (ev) => {
+      if (!this._padDrag || ev.pointerId !== this._padDrag.pointerId) return;
+      ev.preventDefault();
+      this._updatePadDrag(ev.clientX, ev.clientY);
+    };
+
+    const onUp = (ev) => {
+      if (!this._padDrag || ev.pointerId !== this._padDrag.pointerId) return;
+      ev.preventDefault();
+      this._finishPadDrag(ev.type === 'pointercancel');
+    };
+
+    this._padDrag = {
+      originIdx,
+      pointerId: startEvent.pointerId,
+      ghost,
+      padRects,
+      originRect,
+      gridRect,
+      stageRect,
+      grabOffsetX,
+      grabOffsetY,
+      lastX: startEvent.clientX,
+      tilt: 0,
+      hoveredIdx: originIdx,
+      isOverTrash: false,
+      onMove,
+      onUp,
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+
+    // Trigger initial lift position immediately
+    ghost.getBoundingClientRect();
+    ghost.classList.add('is-lifted');
+    this._updatePadDrag(startEvent.clientX, startEvent.clientY);
+  }
+
+  _updatePadDrag(clientX, clientY) {
+    const drag = this._padDrag;
+    if (!drag) return;
+
+    const { ghost, originRect, gridRect, padRects, grabOffsetX, grabOffsetY } = drag;
+    const dx = clientX - grabOffsetX - originRect.left;
+    const dy = clientY - grabOffsetY - originRect.top;
+
+    const vx = clientX - drag.lastX;
+    drag.lastX = clientX;
+    const targetTilt = Math.max(-7, Math.min(7, vx * 0.35));
+    drag.tilt = drag.tilt * 0.68 + targetTilt * 0.32;
+
+    const isOutsideGrid =
+      clientX < gridRect.left - 2 ||
+      clientX > gridRect.right + 2 ||
+      clientY < gridRect.top - 2 ||
+      clientY > gridRect.bottom + 2;
+
+    if (isOutsideGrid) {
+      if (!drag.isOverTrash) {
+        drag.isOverTrash = true;
+        this._applyDragHover(null);
+        this.padStageEl.classList.add('is-trash-zone');
+        ghost.classList.add('is-over-trash');
+        if (navigator.vibrate) {
+          try {
+            navigator.vibrate(14);
+          } catch (_) {}
+        }
+      }
+      this._positionTrashBadge(clientX, clientY, drag.stageRect, gridRect);
+      ghost.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(0.92) rotate(${drag.tilt.toFixed(2)}deg)`;
+      return;
+    }
+
+    // Inside 3x3 grid: clear trash overlay and smoothly preview swap target
+    if (drag.isOverTrash) {
+      drag.isOverTrash = false;
+      this.padStageEl.classList.remove('is-trash-zone');
+      ghost.classList.remove('is-over-trash');
+    }
+
+    // Nearest slot center inside gridRect (eliminates gap flicker between pads)
+    let nearestIdx = drag.originIdx;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < 9; i++) {
+      const r = padRects[i];
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      const distSq = (clientX - cx) * (clientX - cx) + (clientY - cy) * (clientY - cy);
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        nearestIdx = i;
+      }
+    }
+
+    this._applyDragHover(nearestIdx);
+    ghost.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(1.06) rotate(${drag.tilt.toFixed(2)}deg)`;
+  }
+
+  _positionTrashBadge(clientX, clientY, stageRect, gridRect) {
+    if (!this.trashOverlayIconEl) return;
+
+    const spaces = {
+      top: gridRect.top - stageRect.top,
+      bottom: stageRect.bottom - gridRect.bottom,
+      left: gridRect.left - stageRect.left,
+      right: stageRect.right - gridRect.right,
+    };
+
+    // Prefer the side the finger dragged toward if that blank strip can fit the badge cleanly
+    let side = null;
+    if (clientY < gridRect.top && spaces.top >= 36) side = 'top';
+    else if (clientY > gridRect.bottom && spaces.bottom >= 36) side = 'bottom';
+    else if (clientX < gridRect.left && spaces.left >= 44) side = 'left';
+    else if (clientX > gridRect.right && spaces.right >= 44) side = 'right';
+
+    if (!side) {
+      side = Object.entries(spaces).sort((a, b) => b[1] - a[1])[0][0];
+    }
+
+    let bx = stageRect.width * 0.5;
+    let by = stageRect.height * 0.5;
+    const gridRelLeft = gridRect.left - stageRect.left;
+    const gridRelTop = gridRect.top - stageRect.top;
+    const gridRelRight = gridRect.right - stageRect.left;
+    const gridRelBottom = gridRect.bottom - stageRect.top;
+
+    if (side === 'left') {
+      bx = gridRelLeft * 0.5;
+      by = stageRect.height * 0.5;
+    } else if (side === 'right') {
+      bx = gridRelRight + (stageRect.width - gridRelRight) * 0.5;
+      by = stageRect.height * 0.5;
+    } else if (side === 'top') {
+      bx = stageRect.width * 0.5;
+      by = Math.max(22, gridRelTop * 0.5);
+    } else {
+      bx = stageRect.width * 0.5;
+      by = Math.min(stageRect.height - 22, gridRelBottom + (stageRect.height - gridRelBottom) * 0.5);
+    }
+
+    this.trashOverlayIconEl.style.left = `${bx.toFixed(1)}px`;
+    this.trashOverlayIconEl.style.top = `${by.toFixed(1)}px`;
+  }
+
+  _applyDragHover(targetIdx) {
+    const drag = this._padDrag;
+    if (!drag || drag.hoveredIdx === targetIdx) return;
+
+    const prevIdx = drag.hoveredIdx;
+    if (prevIdx !== null && prevIdx !== drag.originIdx) {
+      const prevEl = this._padElements[prevIdx];
+      if (prevEl) {
+        prevEl.classList.remove('is-swap-shifted');
+        prevEl.style.transform = '';
+      }
+    }
+
+    drag.hoveredIdx = targetIdx;
+
+    if (targetIdx !== null && targetIdx !== drag.originIdx) {
+      const targetEl = this._padElements[targetIdx];
+      const targetRect = drag.padRects[targetIdx];
+      const shiftX = drag.originRect.left - targetRect.left;
+      const shiftY = drag.originRect.top - targetRect.top;
+      if (targetEl) {
+        targetEl.classList.add('is-swap-shifted');
+        targetEl.style.transform = `translate3d(${shiftX.toFixed(1)}px, ${shiftY.toFixed(1)}px, 0)`;
+      }
+    }
+  }
+
+  _finishPadDrag(cancelled = false) {
+    const drag = this._padDrag;
+    if (!drag) return;
+    this._padDrag = null;
+
+    window.removeEventListener('pointermove', drag.onMove);
+    window.removeEventListener('pointerup', drag.onUp);
+    window.removeEventListener('pointercancel', drag.onUp);
+
+    this.padStageEl.classList.remove('is-trash-zone');
+    const { originIdx, hoveredIdx, isOverTrash, ghost, originRect, padRects } = drag;
+    const originEl = this._padElements[originIdx];
+
+    // Case 1: Dropped outside 3x3 -> Clear / trash the pad
+    if (!cancelled && isOverTrash) {
+      if (hoveredIdx !== null && hoveredIdx !== originIdx) {
+        const prevEl = this._padElements[hoveredIdx];
+        if (prevEl) {
+          prevEl.classList.remove('is-swap-shifted');
+          prevEl.style.transform = '';
+        }
+      }
+      ghost.classList.add('is-vanishing');
+      if (ghost.style.transform) {
+        ghost.style.transform = ghost.style.transform.replace(/scale\([^)]+\)/, 'scale(0.55)');
+      }
+
+      this.pads[originIdx] = createDefaultPad(originIdx);
+      if (originEl) originEl.classList.remove('is-drag-origin');
+      this.padGridEl.classList.remove('is-dragging-pad');
+      this._renderSinglePad(originIdx);
+      if (this.timeline) this.timeline.draw();
+      this._persistWorkingKit();
+      this._showStatus('CLEARED');
+
+      const cleanupTimer = window.setTimeout(() => {
+        ghost.remove();
+        if (this._pendingDragFinish === flushTrash) this._pendingDragFinish = null;
+      }, 190);
+
+      const flushTrash = () => {
+        window.clearTimeout(cleanupTimer);
+        ghost.remove();
+        this._pendingDragFinish = null;
+      };
+      this._pendingDragFinish = flushTrash;
+      return;
+    }
+
+    // Case 2: Dropped onto a different pad slot -> Smooth spring settle + swap pads & looper events
+    if (!cancelled && hoveredIdx !== null && hoveredIdx !== originIdx) {
+      const targetEl = this._padElements[hoveredIdx];
+      const targetRect = padRects[hoveredIdx];
+      const destX = targetRect.left - originRect.left;
+      const destY = targetRect.top - originRect.top;
+
+      ghost.classList.add('is-settling');
+      ghost.style.transform = `translate3d(${destX.toFixed(1)}px, ${destY.toFixed(1)}px, 0) scale(1) rotate(0deg)`;
+
+      let finished = false;
+      const commitSwap = () => {
+        if (finished) return;
+        finished = true;
+        window.clearTimeout(settleTimer);
+        if (this._pendingDragFinish === commitSwap) this._pendingDragFinish = null;
+
+        // Swap pad data & keep indices accurate
+        const movedPad = this.pads[originIdx];
+        const displacedPad = this.pads[hoveredIdx];
+        this.pads[hoveredIdx] = { ...movedPad, index: hoveredIdx };
+        this.pads[originIdx] = { ...displacedPad, index: originIdx };
+
+        // Keep any recorded loop events locked to the moved sounds
+        for (const ev of this.looper.events) {
+          if (ev.padIndex === originIdx) ev.padIndex = hoveredIdx;
+          else if (ev.padIndex === hoveredIdx) ev.padIndex = originIdx;
+        }
+
+        // Reset transforms without transition flicker while DOM labels swap atomically
+        if (targetEl) {
+          targetEl.style.transition = 'none';
+          targetEl.classList.remove('is-swap-shifted');
+          targetEl.style.transform = '';
+          targetEl.getBoundingClientRect();
+          targetEl.style.transition = '';
+        }
+        if (originEl) originEl.classList.remove('is-drag-origin');
+        this.padGridEl.classList.remove('is-dragging-pad');
+
+        this._renderSinglePad(originIdx);
+        this._renderSinglePad(hoveredIdx);
+        if (this.timeline) this.timeline.draw();
+        this._persistWorkingKit();
+        ghost.remove();
+      };
+
+      const settleTimer = window.setTimeout(commitSwap, 190);
+      this._pendingDragFinish = commitSwap;
+      return;
+    }
+
+    // Case 3: Cancelled or dropped back onto origin slot -> Spring ghost smoothly back home
+    if (hoveredIdx !== null && hoveredIdx !== originIdx) {
+      const prevEl = this._padElements[hoveredIdx];
+      if (prevEl) {
+        prevEl.classList.remove('is-swap-shifted');
+        prevEl.style.transform = '';
+      }
+    }
+
+    ghost.classList.remove('is-over-trash');
+    ghost.classList.add('is-settling');
+    ghost.style.transform = 'translate3d(0px, 0px, 0) scale(1) rotate(0deg)';
+
+    let finished = false;
+    const cancelReturn = () => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(returnTimer);
+      if (this._pendingDragFinish === cancelReturn) this._pendingDragFinish = null;
+      if (originEl) originEl.classList.remove('is-drag-origin');
+      this.padGridEl.classList.remove('is-dragging-pad');
+      ghost.remove();
+    };
+
+    const returnTimer = window.setTimeout(cancelReturn, 180);
+    this._pendingDragFinish = cancelReturn;
   }
 
   _renderPads() {
@@ -902,6 +1327,27 @@ class QuickDrumApp {
     });
   }
 
+  _initFx() {
+    this.fxView = new MasterFxView({
+      containerEl: this.fxViewEl,
+      initialState: this.masterFxState,
+      onChange: (nextState) => {
+        this.engine.unlock();
+        this.masterFxState = cloneMasterFx(nextState);
+        this.engine.setMasterFx(this.masterFxState);
+        this._updateFxNavIndicator();
+        saveMeta('masterFx', this.masterFxState);
+      },
+    });
+    this._updateFxNavIndicator();
+  }
+
+  _updateFxNavIndicator() {
+    if (!this.navFxBtn || !this.masterFxState) return;
+    const anyActive = Object.values(this.masterFxState).some((m) => m && m.enabled);
+    this.navFxBtn.classList.toggle('has-active-fx', anyActive);
+  }
+
   async _storeSynthesizedSample(audioBuffer, name) {
     const sampleId = `smp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const wavBlob = encodeAudioBufferToWavBlob(audioBuffer);
@@ -1035,6 +1481,14 @@ class QuickDrumApp {
     const hiddenIds = await loadMeta('hiddenPublicIds');
     if (Array.isArray(hiddenIds)) {
       this.hiddenPublicIds = new Set(hiddenIds);
+    }
+
+    const savedMasterFx = await loadMeta('masterFx');
+    if (savedMasterFx && typeof savedMasterFx === 'object') {
+      this.masterFxState = cloneMasterFx(savedMasterFx);
+      this.engine.setMasterFx(this.masterFxState, true);
+      if (this.fxView) this.fxView.setState(this.masterFxState);
+      this._updateFxNavIndicator();
     }
 
     const savedPresetId = await loadMeta('activePresetId');
@@ -1220,6 +1674,7 @@ class QuickDrumApp {
         loopData,
         pads: this.pads,
         getPadBuffer: (idx) => this.getPadBuffer(idx),
+        fxState: this.masterFxState,
       });
       const filename = `quick-drum-${loopData.bpm}bpm.wav`;
       downloadWavBlob(blob, filename);
@@ -1240,11 +1695,15 @@ class QuickDrumApp {
   // =========================================================================
 
   _bindGlobalEvents() {
-    // View navigation (Pads <-> Drum Synth)
+    // View navigation (Pads <-> Drum Synth <-> Master FX)
     this.navPadsBtn.addEventListener('click', () => this.setView('pads'));
     this.navSynthBtn.addEventListener('click', () => {
       this.engine.unlock();
       this.setView('synth');
+    });
+    this.navFxBtn.addEventListener('click', () => {
+      this.engine.unlock();
+      this.setView('fx');
     });
 
     // GitHub Sync modal
@@ -1396,7 +1855,7 @@ class QuickDrumApp {
     });
 
     window.addEventListener('keyup', (e) => {
-      if (this.activeView !== 'pads') return;
+      if (this.activeView !== 'pads' && this.activeView !== 'fx') return;
       const key = e.key.toLowerCase();
       if (key in KEY_TO_PAD) {
         const idx = KEY_TO_PAD[key];

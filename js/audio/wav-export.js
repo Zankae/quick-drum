@@ -5,6 +5,7 @@
  */
 
 import { createEchoBus, schedulePadVoice } from './engine.js';
+import { attachOfflineMasterFx } from './master-fx.js';
 import { createReverbImpulse } from './synth-drums.js';
 
 function writeString(view, offset, str) {
@@ -72,7 +73,7 @@ export function encodeAudioBufferToWavBlob(audioBuffer) {
 /**
  * Render loop events offline into a downloadable .wav Blob.
  */
-export async function renderLoopToWav({ loopData, pads, getPadBuffer, sampleRate = 44100 }) {
+export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = null, sampleRate = 44100 }) {
   if (!loopData || !loopData.duration || !loopData.events.length) {
     throw new Error('No loop to export');
   }
@@ -94,7 +95,7 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, sampleRate
 
   const masterInput = offline.createGain();
   masterInput.gain.value = 0.92;
-  masterInput.connect(limiter);
+  attachOfflineMasterFx(offline, masterInput, limiter, fxState, loopData.bpm || 116);
   limiter.connect(offline.destination);
 
   const reverbInput = offline.createGain();
