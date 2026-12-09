@@ -3,7 +3,7 @@
  * Uses relative asset paths so caching works identically on localhost and GitHub Pages subpaths.
  */
 
-const CACHE_NAME = 'quick-drum-v5';
+const CACHE_NAME = 'quick-drum-v6';
 const PRECACHE_ASSETS = [
   './',
   './index.html',
@@ -18,10 +18,12 @@ const PRECACHE_ASSETS = [
   './js/audio/wav-export.js',
   './js/state/presets.js',
   './js/state/storage.js',
+  './js/state/github-sync.js',
   './js/ui/icons.js',
   './js/ui/timeline.js',
   './js/ui/pad-editor.js',
   './js/ui/drum-synth-view.js',
+  './js/ui/sync-modal.js',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -49,6 +51,10 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  // Never intercept or cache live GitHub API calls
+  if (url.hostname === 'api.github.com') return;
 
   // Network-first with seamless cache fallback for full offline PWA support
   event.respondWith(

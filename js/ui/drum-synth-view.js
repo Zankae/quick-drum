@@ -163,6 +163,7 @@ export class DrumSynthView {
     getPads,
     onDownloadWav,
     onSaveToLibrary,
+    onPublishPublic,
     onSaveToPad,
   }) {
     this.containerEl = containerEl;
@@ -171,6 +172,7 @@ export class DrumSynthView {
     this.getPads = getPads;
     this.onDownloadWav = onDownloadWav;
     this.onSaveToLibrary = onSaveToLibrary;
+    this.onPublishPublic = onPublishPublic;
     this.onSaveToPad = onSaveToPad;
 
     this.templates = createSynthTemplates();
@@ -182,6 +184,7 @@ export class DrumSynthView {
     this._driveRef = null;
     this._pendingOverridePad = null;
     this._isVisible = false;
+    this._isPublishing = false;
 
     this._buildDOM();
     this._buildSaveModal();
@@ -480,7 +483,11 @@ export class DrumSynthView {
             </button>
             <button type="button" class="save-dest-btn" id="synth-save-library-btn">
               ${ICONS.plus}
-              <span>Save to Sounds</span>
+              <span>Save Private</span>
+            </button>
+            <button type="button" class="save-dest-btn is-public-dest" id="synth-publish-public-btn">
+              ${ICONS.cloudUpload}
+              <span>Publish Public</span>
             </button>
           </div>
 
@@ -506,6 +513,7 @@ export class DrumSynthView {
     this.saveCloseBtn = this.saveBackdropEl.querySelector('#synth-save-close-btn');
     this.downloadWavBtn = this.saveBackdropEl.querySelector('#synth-download-wav-btn');
     this.saveLibraryBtn = this.saveBackdropEl.querySelector('#synth-save-library-btn');
+    this.publishPublicBtn = this.saveBackdropEl.querySelector('#synth-publish-public-btn');
     this.miniPadGrid = this.saveBackdropEl.querySelector('#synth-mini-pad-grid');
     this.overrideBar = this.saveBackdropEl.querySelector('#synth-override-bar');
     this.overrideText = this.saveBackdropEl.querySelector('#synth-override-text');
@@ -566,6 +574,24 @@ export class DrumSynthView {
       const buf = this.ensureRenderedBuffer();
       const name = this._getCleanSoundName();
       await this.onSaveToLibrary(buf, name);
+    });
+
+    this.publishPublicBtn.addEventListener('click', async () => {
+      if (this._isPublishing || !this.onPublishPublic) return;
+      const buf = this.ensureRenderedBuffer();
+      const name = this._getCleanSoundName();
+      this._isPublishing = true;
+      this.publishPublicBtn.disabled = true;
+      this.publishPublicBtn.classList.add('is-busy');
+      this.publishPublicBtn.innerHTML = `${ICONS.spinner}<span>Publishing</span>`;
+      try {
+        await this.onPublishPublic(buf, name);
+      } finally {
+        this._isPublishing = false;
+        this.publishPublicBtn.disabled = false;
+        this.publishPublicBtn.classList.remove('is-busy');
+        this.publishPublicBtn.innerHTML = `${ICONS.cloudUpload}<span>Publish Public</span>`;
+      }
     });
 
     this.overrideCancelBtn.addEventListener('click', () => {

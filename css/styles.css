@@ -1636,13 +1636,27 @@ input:focus-visible {
   }
 
   .top-bar {
+    grid-template-columns: auto 1fr auto;
+    gap: 8px;
     height: 52px;
-    padding: 0 12px;
+    padding: 0 10px;
+  }
+
+  .top-actions {
+    gap: 5px;
+  }
+
+  .top-actions .icon-btn {
+    width: 34px;
+    height: 34px;
   }
 
   .preset-trigger {
-    min-width: 132px;
-    padding: 0 12px;
+    min-width: 112px;
+    max-width: 100%;
+    height: 34px;
+    font-size: 12px;
+    padding: 0 10px 0 12px;
   }
 
   .stage {
@@ -2670,4 +2684,440 @@ input:focus-visible {
     line-height: 10px;
   }
 }
+
+/* ==========================================================================
+   Public / Private Tags, Cloud Publish & GitHub Sync Modal
+   ========================================================================== */
+
+.sync-nav-btn {
+  position: relative;
+}
+
+.sync-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--led-sage);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--led-sage) 65%, transparent);
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.sync-nav-btn.is-connected .sync-dot {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.sync-nav-btn.is-connected {
+  color: var(--ink-primary);
+}
+
+/* Subtle Hardware PUBLIC / PRIVATE Micro-Tags */
+.vis-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.vis-tag.is-hidden {
+  display: none;
+}
+
+.vis-tag.is-public {
+  background: color-mix(in srgb, var(--led-sage) 16%, transparent);
+  color: var(--led-sage);
+  border: 1px solid color-mix(in srgb, var(--led-sage) 32%, transparent);
+}
+
+.vis-tag.is-private {
+  background: var(--bg-well);
+  color: var(--ink-secondary);
+  border: 1px solid var(--hairline);
+}
+
+/* Sound Library Row Enhancements */
+.sound-popover {
+  width: 288px;
+}
+
+.sound-item {
+  gap: 6px;
+}
+
+.sound-item-publish {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--ink-secondary);
+  flex: 0 0 auto;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sound-item-publish svg {
+  width: 14px;
+  height: 14px;
+}
+
+.sound-item-publish:hover:not(:disabled) {
+  color: var(--led-sage);
+  background: color-mix(in srgb, var(--led-sage) 16%, transparent);
+}
+
+.sound-item-publish.is-busy svg {
+  animation: spin 0.9s linear infinite;
+}
+
+.sound-item-delete {
+  margin-left: 0;
+}
+
+/* Inline Confirmation for Deleting GitHub Public Sound */
+.sound-confirm-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(224, 67, 62, 0.12);
+  border: 1px solid rgba(224, 67, 62, 0.32);
+}
+
+.sound-confirm-bar.is-visible {
+  display: flex;
+}
+
+.sound-confirm-text {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sound-confirm-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.sound-confirm-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-secondary);
+}
+
+.sound-confirm-btn.is-danger {
+  background: var(--signal-rec);
+  border-color: transparent;
+  color: #FFFFFF;
+}
+
+/* Publish Public Button in Drum Synth Save Modal */
+.save-dest-btn.is-public-dest {
+  grid-column: 1 / -1;
+  border-color: color-mix(in srgb, var(--led-sage) 38%, var(--btn-border));
+  background: color-mix(in srgb, var(--led-sage) 10%, var(--btn-bg));
+}
+
+.save-dest-btn.is-public-dest:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--led-sage) 18%, var(--btn-bg-hover));
+  border-color: color-mix(in srgb, var(--led-sage) 55%, transparent);
+}
+
+.save-dest-btn.is-public-dest svg {
+  color: var(--led-sage);
+}
+
+.save-dest-btn.is-busy svg {
+  animation: spin 0.9s linear infinite;
+}
+
+/* GitHub Sync Settings Modal */
+.sync-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--bg-overlay);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  display: grid;
+  place-items: center;
+  padding: max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom));
+  z-index: 140;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms var(--ease-snappy);
+}
+
+.sync-backdrop.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sync-sheet {
+  width: min(100%, 400px);
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.5), 0 4px 14px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+  transform: translateY(16px) scale(0.975);
+  transition: transform 240ms var(--ease-spring);
+}
+
+.sync-backdrop.is-open .sync-sheet {
+  transform: translateY(0) scale(1);
+}
+
+.sync-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.sync-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.sync-led {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+  opacity: 0.45;
+  transition: background-color 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
+}
+
+.sync-led.is-connected {
+  background: var(--led-sage);
+  opacity: 1;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--led-sage) 65%, transparent);
+}
+
+.sync-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-primary);
+}
+
+.sync-body {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sync-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  background: var(--bg-well);
+  border: 1px solid var(--hairline);
+}
+
+.sync-status-text {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-primary);
+  flex: 0 0 auto;
+}
+
+.sync-refresh-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.sync-refresh-btn.is-busy svg {
+  animation: spin 0.9s linear infinite;
+}
+
+.sync-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sync-field-row {
+  display: grid;
+  grid-template-columns: 1fr 96px;
+  gap: 8px;
+}
+
+.sync-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.sync-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sync-label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--ink-secondary);
+}
+
+.sync-token-link {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.sync-token-link:hover {
+  text-decoration: underline;
+}
+
+.sync-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  border: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-primary);
+}
+
+.sync-input:focus {
+  border-color: var(--accent);
+}
+
+.sync-input::placeholder {
+  color: var(--ink-muted);
+}
+
+.sync-hint {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+.sync-feedback {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  min-height: 15px;
+  color: var(--ink-secondary);
+}
+
+.sync-feedback.is-ok {
+  color: var(--led-sage);
+}
+
+.sync-feedback.is-err {
+  color: var(--signal-rec);
+}
+
+.sync-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.sync-btn {
+  height: 38px;
+  padding: 0 16px;
+  border-radius: var(--radius-sm);
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-primary);
+  transition: background-color 130ms ease, opacity 130ms ease;
+}
+
+.sync-btn.is-primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #FFFFFF;
+}
+
+.sync-btn.is-danger {
+  color: var(--signal-rec);
+}
+
+.sync-btn[hidden] {
+  display: none;
+}
+
+.sync-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@media (max-width: 680px) {
+  .sound-popover {
+    width: min(292px, calc(100vw - 36px));
+  }
+}
+
 

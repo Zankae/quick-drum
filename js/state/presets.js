@@ -17,8 +17,11 @@ export function createDefaultSoundLibrary() {
     name: s.label,
     shortLabel: s.shortLabel,
     sourceType: 'builtin',
+    visibility: 'public',
+    origin: 'builtin',
     builtinId: s.id,
     sampleId: null,
+    file: null,
     color: s.color || 'amber',
     choke: s.choke || '',
   }));
@@ -37,9 +40,11 @@ export function createDefaultPad(index, overrides = {}) {
   return {
     index,
     name: '',
-    sourceType: 'empty', // 'empty' | 'builtin' | 'custom'
+    sourceType: 'empty', // 'empty' | 'builtin' | 'custom' | 'public'
+    visibility: 'public', // 'public' | 'private'
     builtinId: null,
     sampleId: null,
+    publicFile: null,
     color: 'amber',
     trimStart: 0,
     trimEnd: 1,

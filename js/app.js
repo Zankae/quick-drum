@@ -8,6 +8,14 @@ import { AudioEngine } from './audio/engine.js';
 import { Looper } from './audio/looper.js';
 import { downloadWavBlob, encodeAudioBufferToWavBlob, renderLoopToWav } from './audio/wav-export.js';
 import {
+  deletePublicSoundFromGitHub,
+  fetchPublicSoundBytes,
+  fetchPublicSoundList,
+  isSyncConnected,
+  loadSyncConfig,
+  publishSoundToGitHub,
+} from './state/github-sync.js';
+import {
   clonePads,
   createDefaultPad,
   createDefaultSoundLibrary,
@@ -27,6 +35,7 @@ import {
 import { DrumSynthView } from './ui/drum-synth-view.js';
 import { ICONS } from './ui/icons.js';
 import { PadEditor } from './ui/pad-editor.js';
+import { SyncModal } from './ui/sync-modal.js';
 import { TimelineRenderer } from './ui/timeline.js';
 
 const THEME_STORAGE_KEY = 'quick-drum-theme';
@@ -45,7 +54,9 @@ class QuickDrumApp {
     this.engine = new AudioEngine();
     this.builtinPresets = getBuiltinPresets();
     this.userPresets = [];
-    this.soundLibrary = createDefaultSoundLibrary();
+    this.localSoundLibrary = createDefaultSoundLibrary();
+    this.publicSoundLibrary = []; // Synced from GitHub sounds/manifest.json
+    this.hiddenPublicIds = new Set();
     this.activePresetId = 'basic-drums';
     this.activeView = 'pads'; // 'pads' | 'synth'
     this.pads = clonePads(this.builtinPresets.find((p) => p.id === 'basic-drums').pads);
@@ -68,6 +79,7 @@ class QuickDrumApp {
     this._cacheDOM();
     this._initTheme();
     this._buildPadGrid();
+    this._initSync();
     this._initEditor();
     this._initSynth();
     this._initTimeline();
@@ -96,6 +108,7 @@ class QuickDrumApp {
     this.padsViewEl = document.getElementById('pads-view');
     this.synthViewEl = document.getElementById('synth-view');
     this.synthSaveBackdrop = document.getElementById('synth-save-backdrop');
+    this.syncBackdrop = document.getElementById('sync-backdrop');
 
     this.presetTrigger = document.getElementById('preset-trigger');
     this.presetLabel = document.getElementById('preset-label');
@@ -105,6 +118,7 @@ class QuickDrumApp {
     this.presetSaveBtn = document.getElementById('preset-save-btn');
 
     this.exportBtn = document.getElementById('export-wav-btn');
+    this.syncBtn = document.getElementById('sync-btn');
     this.themeBtn = document.getElementById('theme-toggle-btn');
     this.themeColorMeta = document.querySelector('meta[name="theme-color"]');
 
@@ -133,6 +147,7 @@ class QuickDrumApp {
     // Inject crisp SVG icons
     this.navSynthBtn.innerHTML = ICONS.sineWave;
     this.exportBtn.innerHTML = ICONS.exportWav;
+    this.syncBtn.innerHTML = `${ICONS.cloud}<span class="sync-dot" aria-hidden="true"></span>`;
     this.undoBtn.innerHTML = ICONS.undo;
     this.clearBtn.innerHTML = ICONS.clear;
     this.metroBtn.innerHTML = ICONS.metronome;
@@ -432,7 +447,7 @@ class QuickDrumApp {
     if (pad.sourceType === 'builtin' && pad.builtinId) {
       return this.engine.getBuiltinBuffer(pad.builtinId);
     }
-    if (pad.sourceType === 'custom' && pad.sampleId) {
+    if ((pad.sourceType === 'custom' || pad.sourceType === 'public') && pad.sampleId) {
       return this.customBuffers.get(pad.sampleId) || null;
     }
     return null;
@@ -464,6 +479,227 @@ class QuickDrumApp {
   }
 
   // =========================================================================
+  // GitHub Shared Library Sync
+  // =========================================================================
+
+  _initSync() {
+    this.syncModal = new SyncModal({
+      backdropEl: this.syncBackdrop,
+      onConfigChanged: () => {
+        this._updateSyncIndicator();
+        if (this.editor && this.editor.isOpen) this.editor.refresh();
+      },
+      onSyncNow: () => this.syncPublicSounds(),
+    });
+    this._updateSyncIndicator();
+  }
+
+  _updateSyncIndicator() {
+    const connected = isSyncConnected(loadSyncConfig());
+    this.syncBtn.classList.toggle('is-connected', connected);
+    this.syncBtn.setAttribute('aria-label', connected ? 'GitHub Sync Connected' : 'GitHub Sync');
+  }
+
+  getMergedSoundLibrary() {
+    const seen = new Set();
+    const merged = [];
+
+    // Built-ins & user's private sounds first
+    for (const item of this.localSoundLibrary) {
+      if (!item || seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push({
+        ...item,
+        visibility: item.visibility || (item.sourceType === 'builtin' ? 'public' : 'private'),
+        origin: item.origin || (item.sourceType === 'builtin' ? 'builtin' : 'local'),
+      });
+    }
+
+    // Shared GitHub public sounds
+    for (const pub of this.publicSoundLibrary) {
+      if (!pub || seen.has(pub.id) || this.hiddenPublicIds.has(pub.id)) continue;
+      seen.add(pub.id);
+      merged.push(pub);
+    }
+
+    return merged;
+  }
+
+  async syncPublicSounds() {
+    const list = await fetchPublicSoundList(loadSyncConfig());
+    if (Array.isArray(list)) {
+      this.publicSoundLibrary = list;
+      await saveMeta('cachedPublicSounds', list);
+      if (this.editor && this.editor.isOpen) {
+        this.editor.refresh();
+      }
+      return list.length;
+    }
+    return this.publicSoundLibrary.length;
+  }
+
+  async _ensurePublicSoundDecoded(sampleId, publicFile) {
+    if (!sampleId) return null;
+    if (this.customBuffers.has(sampleId)) return this.customBuffers.get(sampleId);
+
+    // 1. Check local IndexedDB cache first (instant + offline-ready)
+    const cached = await loadSampleBlob(sampleId);
+    if (cached && cached.arrayBuffer) {
+      try {
+        const decoded = await this.engine.decodeAudioData(cached.arrayBuffer);
+        this.customBuffers.set(sampleId, decoded);
+        return decoded;
+      } catch (_) {}
+    }
+
+    // 2. Fetch from GitHub Pages (or GitHub API fallback if freshly published)
+    const entry =
+      this.publicSoundLibrary.find((s) => s.id === sampleId) ||
+      (publicFile ? { id: sampleId, file: publicFile } : null);
+    if (!entry || !entry.file) return null;
+
+    try {
+      const bytes = await fetchPublicSoundBytes(entry, loadSyncConfig());
+      const decoded = await this.engine.decodeAudioData(bytes);
+      this.customBuffers.set(sampleId, decoded);
+      await saveSampleBlob(sampleId, `${entry.name || sampleId}.wav`, bytes, 'audio/wav');
+      return decoded;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async _publishPrivateLibraryEntry(entry) {
+    const cfg = loadSyncConfig();
+    if (!isSyncConnected(cfg)) {
+      this.syncModal.open({
+        onConnected: async () => {
+          await this._publishPrivateLibraryEntry(entry);
+          if (this.editor && this.editor.isOpen) this.editor.refresh();
+        },
+      });
+      return;
+    }
+
+    try {
+      // Resolve WAV bytes (from IndexedDB blob or encoded AudioBuffer fallback)
+      let arrayBuffer = null;
+      if (entry.sampleId) {
+        const blobRec = await loadSampleBlob(entry.sampleId);
+        if (blobRec && blobRec.arrayBuffer) {
+          // Re-encode to clean standard .wav if original wasn't WAV, or send WAV bytes directly
+          if (blobRec.mimeType === 'audio/wav') {
+            arrayBuffer = blobRec.arrayBuffer;
+          } else {
+            const decoded =
+              this.customBuffers.get(entry.sampleId) ||
+              (await this.engine.decodeAudioData(blobRec.arrayBuffer));
+            const wavBlob = encodeAudioBufferToWavBlob(decoded);
+            arrayBuffer = await wavBlob.arrayBuffer();
+          }
+        }
+      }
+
+      if (!arrayBuffer && entry.sampleId && this.customBuffers.has(entry.sampleId)) {
+        const wavBlob = encodeAudioBufferToWavBlob(this.customBuffers.get(entry.sampleId));
+        arrayBuffer = await wavBlob.arrayBuffer();
+      }
+
+      if (!arrayBuffer && entry.sourceType === 'builtin' && entry.builtinId) {
+        const builtinBuf = this.engine.getBuiltinBuffer(entry.builtinId);
+        if (builtinBuf) {
+          const wavBlob = encodeAudioBufferToWavBlob(builtinBuf);
+          arrayBuffer = await wavBlob.arrayBuffer();
+        }
+      }
+
+      if (!arrayBuffer) {
+        this._showStatus('ERROR');
+        return;
+      }
+
+      const published = await publishSoundToGitHub({
+        config: cfg,
+        name: entry.name,
+        color: entry.color || 'amber',
+        choke: entry.choke || '',
+        params: entry.params || null,
+        arrayBuffer,
+      });
+
+      // Cache locally under the new public ID so playback stays instant & offline
+      const decoded =
+        (entry.sampleId && this.customBuffers.get(entry.sampleId)) ||
+        (await this.engine.decodeAudioData(arrayBuffer));
+      this.customBuffers.set(published.id, decoded);
+      await saveSampleBlob(published.id, `${published.name}.wav`, arrayBuffer, 'audio/wav');
+
+      // Replace private entry with public entry cleanly
+      this.localSoundLibrary = this.localSoundLibrary.filter((item) => item.id !== entry.id);
+      this.publicSoundLibrary = [
+        ...this.publicSoundLibrary.filter((p) => p.id !== published.id),
+        published,
+      ];
+      await saveMeta('soundLibrary', this.localSoundLibrary);
+      await saveMeta('cachedPublicSounds', this.publicSoundLibrary);
+
+      // Upgrade any pads currently pointing at the promoted private sample
+      let updatedPads = false;
+      for (let i = 0; i < this.pads.length; i++) {
+        if (this.pads[i].sampleId === entry.sampleId) {
+          this.pads[i].sourceType = 'public';
+          this.pads[i].visibility = 'public';
+          this.pads[i].sampleId = published.id;
+          this.pads[i].publicFile = published.file;
+          updatedPads = true;
+        }
+      }
+      if (updatedPads) this._persistWorkingKit();
+
+      this._showStatus('PUBLISHED');
+    } catch (_) {
+      this._showStatus('ERROR');
+    }
+  }
+
+  async _publishAudioBufferToGitHub(audioBuffer, name) {
+    const cfg = loadSyncConfig();
+    if (!isSyncConnected(cfg)) {
+      this.syncModal.open({
+        onConnected: async () => {
+          await this._publishAudioBufferToGitHub(audioBuffer, name);
+        },
+      });
+      return false;
+    }
+
+    try {
+      const wavBlob = encodeAudioBufferToWavBlob(audioBuffer);
+      const arrayBuffer = await wavBlob.arrayBuffer();
+      const published = await publishSoundToGitHub({
+        config: cfg,
+        name,
+        color: 'amber',
+        choke: '',
+        arrayBuffer,
+      });
+
+      this.customBuffers.set(published.id, audioBuffer);
+      await saveSampleBlob(published.id, `${published.name}.wav`, arrayBuffer, 'audio/wav');
+      this.publicSoundLibrary = [
+        ...this.publicSoundLibrary.filter((p) => p.id !== published.id),
+        published,
+      ];
+      await saveMeta('cachedPublicSounds', this.publicSoundLibrary);
+      this._showStatus('PUBLISHED');
+      return true;
+    } catch (_) {
+      this._showStatus('ERROR');
+      return false;
+    }
+  }
+
+  // =========================================================================
   // Pad Edit Sheet & Sample Import
   // =========================================================================
 
@@ -472,7 +708,8 @@ class QuickDrumApp {
       backdropEl: this.editorBackdrop,
       getPad: (idx) => this.pads[idx],
       getPadBuffer: (idx) => this.getPadBuffer(idx),
-      getSoundLibrary: () => this.soundLibrary,
+      getSoundLibrary: () => this.getMergedSoundLibrary(),
+      isSyncConnected: () => isSyncConnected(loadSyncConfig()),
       onUpdatePad: (idx, patch) => {
         Object.assign(this.pads[idx], patch);
         this._renderSinglePad(idx);
@@ -494,18 +731,30 @@ class QuickDrumApp {
       onSelectLibrarySound: async (idx, entry) => {
         await this.engine.unlock();
         if (!entry) return;
+        const isPublic =
+          entry.visibility === 'public' ||
+          entry.sourceType === 'builtin' ||
+          entry.sourceType === 'public';
+
         const baseOverrides = {
           name: (entry.shortLabel || entry.name || 'SOUND').slice(0, 14).toUpperCase(),
           sourceType: entry.sourceType,
+          visibility: isPublic ? 'public' : 'private',
           builtinId: entry.sourceType === 'builtin' ? entry.builtinId : null,
-          sampleId: entry.sourceType === 'custom' ? entry.sampleId : null,
+          sampleId:
+            entry.sourceType === 'custom' || entry.sourceType === 'public'
+              ? entry.sampleId || entry.id
+              : null,
+          publicFile: entry.file || null,
           color: entry.color || 'amber',
           choke: entry.choke || '',
           ...(entry.params || {}),
         };
         this.pads[idx] = createDefaultPad(idx, baseOverrides);
 
-        if (entry.sourceType === 'custom' && entry.sampleId && !this.customBuffers.has(entry.sampleId)) {
+        if (entry.sourceType === 'public') {
+          await this._ensurePublicSoundDecoded(this.pads[idx].sampleId, entry.file);
+        } else if (entry.sourceType === 'custom' && entry.sampleId && !this.customBuffers.has(entry.sampleId)) {
           await this._decodeCustomPadSamples([this.pads[idx]]);
         }
 
@@ -525,9 +774,12 @@ class QuickDrumApp {
           id: `snd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           name: displayName,
           shortLabel: displayName.slice(0, 14).toUpperCase(),
-          sourceType: pad.sourceType,
+          sourceType: pad.sourceType === 'builtin' ? 'builtin' : 'custom',
+          visibility: 'private',
+          origin: 'local',
           builtinId: pad.sourceType === 'builtin' ? pad.builtinId : null,
-          sampleId: pad.sourceType === 'custom' ? pad.sampleId : null,
+          sampleId: pad.sourceType !== 'builtin' ? pad.sampleId : null,
+          file: null,
           color: pad.color || 'amber',
           choke: pad.choke || '',
           params: {
@@ -549,20 +801,44 @@ class QuickDrumApp {
             gate: pad.gate,
           },
         };
-        this.soundLibrary = [...this.soundLibrary, entry];
-        await saveMeta('soundLibrary', this.soundLibrary);
+        this.localSoundLibrary = [...this.localSoundLibrary, entry];
+        await saveMeta('soundLibrary', this.localSoundLibrary);
         this._showStatus('SAVED');
       },
-      onRemoveLibrarySound: (soundId) => {
-        this.soundLibrary = this.soundLibrary.filter((item) => item.id !== soundId);
-        saveMeta('soundLibrary', this.soundLibrary);
+      onPublishLibrarySound: async (entry) => {
+        await this._publishPrivateLibraryEntry(entry);
+      },
+      onRemoveLibrarySound: async (entry) => {
+        if (!entry) return;
+        if (entry.origin === 'github') {
+          const cfg = loadSyncConfig();
+          if (isSyncConnected(cfg)) {
+            try {
+              await deletePublicSoundFromGitHub({ config: cfg, entry });
+              this.publicSoundLibrary = this.publicSoundLibrary.filter((p) => p.id !== entry.id);
+              await saveMeta('cachedPublicSounds', this.publicSoundLibrary);
+              this._showStatus('REMOVED');
+            } catch (_) {
+              this._showStatus('ERROR');
+            }
+          } else {
+            this.hiddenPublicIds.add(entry.id);
+            await saveMeta('hiddenPublicIds', Array.from(this.hiddenPublicIds));
+          }
+          return;
+        }
+
+        this.localSoundLibrary = this.localSoundLibrary.filter((item) => item.id !== entry.id);
+        await saveMeta('soundLibrary', this.localSoundLibrary);
       },
       onRestoreSoundLibrary: () => {
         const defaults = createDefaultSoundLibrary();
-        const existingIds = new Set(this.soundLibrary.map((s) => s.id));
+        const existingIds = new Set(this.localSoundLibrary.map((s) => s.id));
         const toAdd = defaults.filter((d) => !existingIds.has(d.id));
-        this.soundLibrary = [...toAdd, ...this.soundLibrary];
-        saveMeta('soundLibrary', this.soundLibrary);
+        this.localSoundLibrary = [...toAdd, ...this.localSoundLibrary];
+        this.hiddenPublicIds.clear();
+        saveMeta('soundLibrary', this.localSoundLibrary);
+        saveMeta('hiddenPublicIds', []);
       },
       onClearPad: (idx) => {
         this.pads[idx] = createDefaultPad(idx);
@@ -594,14 +870,20 @@ class QuickDrumApp {
           name: name.slice(0, 18),
           shortLabel: name.slice(0, 14).toUpperCase(),
           sourceType: 'custom',
+          visibility: 'private',
+          origin: 'local',
           builtinId: null,
           sampleId,
+          file: null,
           color: 'amber',
           choke: '',
         };
-        this.soundLibrary = [...this.soundLibrary, entry];
-        await saveMeta('soundLibrary', this.soundLibrary);
+        this.localSoundLibrary = [...this.localSoundLibrary, entry];
+        await saveMeta('soundLibrary', this.localSoundLibrary);
         this._showStatus('SAVED');
+      },
+      onPublishPublic: async (audioBuffer, name) => {
+        await this._publishAudioBufferToGitHub(audioBuffer, name);
       },
       onSaveToPad: async (padIndex, audioBuffer, name) => {
         const { sampleId } = await this._storeSynthesizedSample(audioBuffer, name);
@@ -609,6 +891,7 @@ class QuickDrumApp {
         this.pads[padIndex] = createDefaultPad(padIndex, {
           name: name.slice(0, 14).toUpperCase(),
           sourceType: 'custom',
+          visibility: 'private',
           sampleId,
           color: existingColor,
         });
@@ -649,6 +932,7 @@ class QuickDrumApp {
       this.pads[padIndex] = createDefaultPad(padIndex, {
         name: cleanName,
         sourceType: 'custom',
+        visibility: 'private',
         sampleId,
         color: existingColor,
       });
@@ -740,7 +1024,17 @@ class QuickDrumApp {
 
     const savedLibrary = await loadMeta('soundLibrary');
     if (Array.isArray(savedLibrary)) {
-      this.soundLibrary = savedLibrary;
+      this.localSoundLibrary = savedLibrary;
+    }
+
+    const cachedPublic = await loadMeta('cachedPublicSounds');
+    if (Array.isArray(cachedPublic)) {
+      this.publicSoundLibrary = cachedPublic;
+    }
+
+    const hiddenIds = await loadMeta('hiddenPublicIds');
+    if (Array.isArray(hiddenIds)) {
+      this.hiddenPublicIds = new Set(hiddenIds);
     }
 
     const savedPresetId = await loadMeta('activePresetId');
@@ -758,27 +1052,36 @@ class QuickDrumApp {
     if (this.editor.isOpen) {
       this.editor.refresh();
     }
+
+    // Pull latest shared public sounds in background without blocking startup
+    this.syncPublicSounds().catch(() => {});
   }
 
   async _decodeCustomPadSamples(pads) {
-    const needed = new Set();
+    const neededLocal = new Set();
+    const neededPublic = [];
+
     for (const p of pads) {
-      if (p.sourceType === 'custom' && p.sampleId && !this.customBuffers.has(p.sampleId)) {
-        needed.add(p.sampleId);
+      if (!p.sampleId || this.customBuffers.has(p.sampleId)) continue;
+      if (p.sourceType === 'public') {
+        neededPublic.push({ id: p.sampleId, file: p.publicFile });
+      } else if (p.sourceType === 'custom') {
+        neededLocal.add(p.sampleId);
       }
     }
-    if (!needed.size) return;
 
-    for (const id of needed) {
+    for (const id of neededLocal) {
       const rec = await loadSampleBlob(id);
       if (rec && rec.arrayBuffer) {
         try {
           const decoded = await this.engine.decodeAudioData(rec.arrayBuffer);
           this.customBuffers.set(id, decoded);
-        } catch (_) {
-          // Sample failed to decode; leave pad clearable
-        }
+        } catch (_) {}
       }
+    }
+
+    for (const item of neededPublic) {
+      await this._ensurePublicSoundDecoded(item.id, item.file);
     }
   }
 
@@ -944,6 +1247,12 @@ class QuickDrumApp {
       this.setView('synth');
     });
 
+    // GitHub Sync modal
+    this.syncBtn.addEventListener('click', () => {
+      this._closePresetPopover();
+      this.syncModal.open();
+    });
+
     // Theme toggle
     this.themeBtn.addEventListener('click', () => {
       const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -1054,7 +1363,7 @@ class QuickDrumApp {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (this.editor.isOpen || this.synthView.isSaveOpen) return;
+      if (this.editor.isOpen || this.synthView.isSaveOpen || this.syncModal.isOpen) return;
 
       if (this.activeView === 'synth') {
         if (e.code === 'Space') {
