@@ -1,11 +1,11 @@
 /**
  * Quick Drum — Pad Edit Sheet
  * Opens on long-press of any pad.
- * Includes HiDPI interactive Waveform + Trim + Live Amplitude Envelope visualizer,
- * iPad Audio File Import, Built-in Sound Selector, and 12 tactile rotary hardware knobs.
+ * Includes HiDPI interactive Waveform + Trim + Live Smooth Amplitude Envelope visualizer,
+ * iPad Audio File Import, Customizable Sound Library popover, and 12 tactile rotary knobs.
  */
 
-import { BUILTIN_SOUNDS } from '../audio/synth-drums.js';
+import { computeEnvelopeParams, evaluateEnvelopeAt } from '../audio/engine.js';
 import { PAD_COLORS, PAD_DISPLAY_NUMBERS } from '../state/presets.js';
 import { ICONS } from './icons.js';
 
@@ -17,8 +17,8 @@ const KNOB_SPECS = [
     min: 0,
     max: 0.5,
     defaultVal: 0,
-    curve: 'exp', // fine resolution near 0ms
-    format: (v) => (v < 0.001 ? '0ms' : v < 0.1 ? `${Math.round(v * 1000)}ms` : `${(v * 1000).toFixed(0)}ms`),
+    curve: 'exp',
+    format: (v) => (v < 0.001 ? '0ms' : `${Math.round(v * 1000)}ms`),
   },
   {
     key: 'hold',
@@ -36,7 +36,7 @@ const KNOB_SPECS = [
     max: 1,
     defaultVal: 1,
     curve: 'lin',
-    format: (v) => (v >= 0.992 ? 'FULL' : `${Math.round(v * 100)}%`),
+    format: (v) => (v >= 0.998 ? 'FULL' : `${Math.round(v * 100)}%`),
   },
   {
     key: 'tune',
@@ -161,19 +161,27 @@ export class PadEditor {
     backdropEl,
     getPad,
     getPadBuffer,
+    getSoundLibrary,
     onUpdatePad,
     onAuditionPad,
     onImportFile,
-    onSelectBuiltin,
+    onSelectLibrarySound,
+    onAddPadToLibrary,
+    onRemoveLibrarySound,
+    onRestoreSoundLibrary,
     onClearPad,
   }) {
     this.backdropEl = backdropEl;
     this.getPad = getPad;
     this.getPadBuffer = getPadBuffer;
+    this.getSoundLibrary = getSoundLibrary;
     this.onUpdatePad = onUpdatePad;
     this.onAuditionPad = onAuditionPad;
     this.onImportFile = onImportFile;
-    this.onSelectBuiltin = onSelectBuiltin;
+    this.onSelectLibrarySound = onSelectLibrarySound;
+    this.onAddPadToLibrary = onAddPadToLibrary;
+    this.onRemoveLibrarySound = onRemoveLibrarySound;
+    this.onRestoreSoundLibrary = onRestoreSoundLibrary;
     this.onClearPad = onClearPad;
 
     this.padIndex = null;
@@ -206,14 +214,34 @@ export class PadEditor {
             <button type="button" class="icon-btn" id="editor-audition-btn" aria-label="Preview">
               ${ICONS.play}
             </button>
-            <div class="sound-select-wrap">
-              <select class="sound-select" id="editor-sound-select" aria-label="Built-in Sound">
-                <option value="">KIT</option>
-                ${BUILTIN_SOUNDS.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}
-                <option value="__clear__">CLEAR</option>
-              </select>
-              ${ICONS.chevronDown}
+
+            <div class="sound-menu-wrap" id="editor-sound-wrap">
+              <button
+                type="button"
+                class="sound-trigger"
+                id="editor-sound-trigger"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+              >
+                <span class="sound-trigger-label" id="editor-sound-label">Sounds</span>
+                <span class="sound-trigger-chevron" aria-hidden="true">${ICONS.chevronDown}</span>
+              </button>
+
+              <div class="sound-popover" id="editor-sound-popover" role="listbox" aria-label="Saved Sounds">
+                <div class="sound-list" id="editor-sound-list"></div>
+                <div class="preset-divider"></div>
+                <div class="sound-popover-actions">
+                  <button type="button" class="sound-action-btn is-save" id="editor-save-sound-btn">
+                    ${ICONS.plus}
+                    <span>Save Sound</span>
+                  </button>
+                  <button type="button" class="sound-action-btn is-clear" id="editor-clear-pad-btn">
+                    Clear Pad
+                  </button>
+                </div>
+              </div>
             </div>
+
             <button type="button" class="pill-btn is-primary" id="editor-import-btn">
               ${ICONS.upload}
               <span>LOAD</span>
@@ -240,7 +268,7 @@ export class PadEditor {
               <button type="button" class="chip-toggle" id="editor-rev-btn">REV</button>
               <button type="button" class="chip-toggle" id="editor-gate-btn">GATE</button>
               <div class="choke-group" role="group" aria-label="Choke Group">
-                <span class="choke-label">CHK</span>
+                <span class="choke-label">Choke Group</span>
                 <button type="button" class="choke-opt" data-choke="">—</button>
                 <button type="button" class="choke-opt" data-choke="A">A</button>
                 <button type="button" class="choke-opt" data-choke="B">B</button>
@@ -269,7 +297,15 @@ export class PadEditor {
     this.badgeEl = this.backdropEl.querySelector('#editor-pad-badge');
     this.nameInput = this.backdropEl.querySelector('#editor-name-input');
     this.auditionBtn = this.backdropEl.querySelector('#editor-audition-btn');
-    this.soundSelect = this.backdropEl.querySelector('#editor-sound-select');
+
+    this.soundWrap = this.backdropEl.querySelector('#editor-sound-wrap');
+    this.soundTrigger = this.backdropEl.querySelector('#editor-sound-trigger');
+    this.soundLabel = this.backdropEl.querySelector('#editor-sound-label');
+    this.soundPopover = this.backdropEl.querySelector('#editor-sound-popover');
+    this.soundList = this.backdropEl.querySelector('#editor-sound-list');
+    this.saveSoundBtn = this.backdropEl.querySelector('#editor-save-sound-btn');
+    this.clearPadBtn = this.backdropEl.querySelector('#editor-clear-pad-btn');
+
     this.importBtn = this.backdropEl.querySelector('#editor-import-btn');
     this.closeBtn = this.backdropEl.querySelector('#editor-close-btn');
     this.fileInput = this.backdropEl.querySelector('#editor-file-input');
@@ -331,6 +367,7 @@ export class PadEditor {
       if (this.padIndex === null) return;
       e.preventDefault();
       e.stopPropagation();
+      this._closeSoundPopover();
 
       // Double-tap resets parameter cleanly to default
       const now = performance.now();
@@ -356,7 +393,7 @@ export class PadEditor {
       if (pointerId !== e.pointerId || this.padIndex === null) return;
       e.preventDefault();
       const dy = startY - e.clientY;
-      const sensitivity = e.shiftKey ? 320 : 155;
+      const sensitivity = e.shiftKey ? 340 : 175;
       const nextNorm = Math.max(0, Math.min(1, startNorm + dy / sensitivity));
       const nextVal = normToValue(spec, nextNorm);
       this._applyPadPatch({ [spec.key]: nextVal });
@@ -378,8 +415,8 @@ export class PadEditor {
       const pad = this.getPad(this.padIndex);
       if (!pad) return;
       let delta = 0;
-      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') delta = 0.05;
-      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') delta = -0.05;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') delta = 0.04;
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') delta = -0.04;
       else if (e.key === 'Backspace' || e.key === 'Delete') {
         this._applyPadPatch({ [spec.key]: spec.defaultVal });
         return;
@@ -395,6 +432,8 @@ export class PadEditor {
     this.backdropEl.addEventListener('pointerdown', (e) => {
       if (e.target === this.backdropEl) {
         this.close();
+      } else if (!this.soundWrap.contains(e.target)) {
+        this._closeSoundPopover();
       }
     });
 
@@ -402,7 +441,11 @@ export class PadEditor {
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this.isOpen) {
-        this.close();
+        if (this.soundPopover.classList.contains('is-open')) {
+          this._closeSoundPopover();
+        } else {
+          this.close();
+        }
       }
     });
 
@@ -412,16 +455,41 @@ export class PadEditor {
     });
 
     this.auditionBtn.addEventListener('click', () => {
+      this._closeSoundPopover();
       if (this.padIndex !== null) this.onAuditionPad(this.padIndex);
     });
 
+    // Customizable Sound Library Popover
+    this.soundTrigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = !this.soundPopover.classList.contains('is-open');
+      this.soundPopover.classList.toggle('is-open', open);
+      this.soundTrigger.setAttribute('aria-expanded', String(open));
+      if (open) this._renderSoundMenu();
+    });
+
+    this.saveSoundBtn.addEventListener('click', async () => {
+      if (this.padIndex === null) return;
+      await this.onAddPadToLibrary(this.padIndex);
+      this._renderSoundMenu();
+    });
+
+    this.clearPadBtn.addEventListener('click', () => {
+      if (this.padIndex === null) return;
+      this.onClearPad(this.padIndex);
+      this._closeSoundPopover();
+      this.refresh();
+    });
+
     this.importBtn.addEventListener('click', () => {
+      this._closeSoundPopover();
       this.fileInput.value = '';
       this.fileInput.click();
     });
 
     this.waveEmpty.addEventListener('click', (e) => {
       e.stopPropagation();
+      this._closeSoundPopover();
       this.fileInput.value = '';
       this.fileInput.click();
     });
@@ -430,18 +498,6 @@ export class PadEditor {
       if (this.padIndex === null || !this.fileInput.files || !this.fileInput.files[0]) return;
       const file = this.fileInput.files[0];
       await this.onImportFile(this.padIndex, file);
-      this.refresh();
-    });
-
-    this.soundSelect.addEventListener('change', () => {
-      if (this.padIndex === null) return;
-      const val = this.soundSelect.value;
-      if (!val) return;
-      if (val === '__clear__') {
-        this.onClearPad(this.padIndex);
-      } else {
-        this.onSelectBuiltin(this.padIndex, val);
-      }
       this.refresh();
     });
 
@@ -477,6 +533,7 @@ export class PadEditor {
 
     this.waveStage.addEventListener('pointerdown', (e) => {
       if (this.padIndex === null) return;
+      this._closeSoundPopover();
       const pad = this.getPad(this.padIndex);
       const buf = this.getPadBuffer(this.padIndex);
       if (!pad || !buf) return;
@@ -536,6 +593,91 @@ export class PadEditor {
     });
   }
 
+  _closeSoundPopover() {
+    this.soundPopover.classList.remove('is-open');
+    this.soundTrigger.setAttribute('aria-expanded', 'false');
+  }
+
+  _isEntryMatchingPad(entry, pad) {
+    if (!pad || pad.sourceType === 'empty') return false;
+    if (entry.sourceType === 'builtin' && pad.sourceType === 'builtin') {
+      return entry.builtinId === pad.builtinId;
+    }
+    if (entry.sourceType === 'custom' && pad.sourceType === 'custom') {
+      return entry.sampleId === pad.sampleId;
+    }
+    return false;
+  }
+
+  _renderSoundMenu() {
+    if (this.padIndex === null) return;
+    const pad = this.getPad(this.padIndex);
+    const library = this.getSoundLibrary();
+
+    const matched = library.find((e) => this._isEntryMatchingPad(e, pad));
+    this.soundLabel.textContent = matched ? matched.name : 'Sounds';
+
+    this.soundList.innerHTML = '';
+
+    if (library.length === 0) {
+      const restoreBtn = document.createElement('button');
+      restoreBtn.type = 'button';
+      restoreBtn.className = 'sound-restore-btn';
+      restoreBtn.textContent = 'Restore Defaults';
+      restoreBtn.addEventListener('click', () => {
+        this.onRestoreSoundLibrary();
+        this._renderSoundMenu();
+      });
+      this.soundList.appendChild(restoreBtn);
+    } else {
+      for (const entry of library) {
+        const isActive = this._isEntryMatchingPad(entry, pad);
+        const row = document.createElement('div');
+        row.className = `sound-item${isActive ? ' is-active' : ''}`;
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', String(isActive));
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'sound-item-name';
+        nameSpan.textContent = entry.name;
+        row.appendChild(nameSpan);
+
+        row.addEventListener('click', async () => {
+          if (this.padIndex === null) return;
+          await this.onSelectLibrarySound(this.padIndex, entry);
+          this._closeSoundPopover();
+          this.refresh();
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'sound-item-delete';
+        delBtn.setAttribute('aria-label', `Remove ${entry.name}`);
+        delBtn.innerHTML = ICONS.close;
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.onRemoveLibrarySound(entry.id);
+          this._renderSoundMenu();
+        });
+        row.appendChild(delBtn);
+
+        this.soundList.appendChild(row);
+      }
+    }
+
+    const padHasSound = pad && pad.sourceType !== 'empty';
+    const alreadySavedExact =
+      padHasSound &&
+      library.some(
+        (e) =>
+          this._isEntryMatchingPad(e, pad) &&
+          e.name.trim().toLowerCase() === (pad.name || '').trim().toLowerCase()
+      );
+
+    this.saveSoundBtn.disabled = !padHasSound || alreadySavedExact;
+    this.clearPadBtn.disabled = !padHasSound;
+  }
+
   _applyPadPatch(patch) {
     if (this.padIndex === null) return;
     this.onUpdatePad(this.padIndex, patch);
@@ -545,16 +687,17 @@ export class PadEditor {
   open(padIndex) {
     this.padIndex = padIndex;
     this.isOpen = true;
+    this._closeSoundPopover();
     this.backdropEl.classList.add('is-open');
     this.backdropEl.setAttribute('aria-hidden', 'false');
     this.refresh();
-    // Ensure waveform canvas measures accurately once visible
     window.requestAnimationFrame(() => this.drawWaveform());
   }
 
   close() {
     this.isOpen = false;
     this.padIndex = null;
+    this._closeSoundPopover();
     this.backdropEl.classList.remove('is-open');
     this.backdropEl.setAttribute('aria-hidden', 'true');
   }
@@ -571,7 +714,7 @@ export class PadEditor {
       this.nameInput.value = pad.name || '';
     }
 
-    this.soundSelect.value = pad.sourceType === 'builtin' && pad.builtinId ? pad.builtinId : '';
+    this._renderSoundMenu();
 
     const buf = this.getPadBuffer(this.padIndex);
     this.auditionBtn.disabled = !buf;
@@ -706,50 +849,32 @@ export class PadEditor {
     if (startX > 0) ctx.fillRect(0, 0, startX, h);
     if (endX < w) ctx.fillRect(endX, 0, w - endX, h);
 
-    // Live Amplitude Envelope Curve overlay inside [startX, endX]
+    // Live Smooth Amplitude Envelope Curve (1:1 match with Web Audio engine)
     const rate = Math.pow(2, (pad.tune || 0) / 12);
     const playDur = Math.max(0.012, ((trimEnd - trimStart) * buf.duration) / rate);
     const spanW = Math.max(2, endX - startX);
     const topY = 14;
     const botY = h - 10;
 
-    const atkFrac = Math.min(1, (pad.attack || 0) / playDur);
-    const holdFrac = Math.min(1 - atkFrac, (pad.hold || 0) / playDur);
-    const atkX = startX + atkFrac * spanW;
-    const holdX = startX + (atkFrac + holdFrac) * spanW;
+    const env = computeEnvelopeParams(playDur, pad.attack, pad.hold, pad.decay);
+    const samples = 110;
 
     ctx.beginPath();
     ctx.moveTo(startX, botY);
-    ctx.lineTo(atkX, topY);
-    ctx.lineTo(holdX, topY);
-
-    if ((pad.decay ?? 1) < 0.992) {
-      const maxDec = Math.max(playDur, 0.25);
-      const decSec = 0.018 * Math.pow(maxDec / 0.018, Math.max(0, pad.decay));
-      const decEndFrac = Math.min(1, (pad.attack + pad.hold + decSec) / playDur);
-      const decEndX = startX + decEndFrac * spanW;
-      const steps = 28;
-      for (let s = 1; s <= steps; s++) {
-        const u = s / steps;
-        const px = holdX + u * (decEndX - holdX);
-        // Smooth exponential curve matching AudioParam.exponentialRampToValueAtTime
-        const envVal = Math.pow(0.004, u);
-        const py = botY - envVal * (botY - topY);
-        ctx.lineTo(px, py);
-      }
-      if (decEndX < endX) {
-        ctx.lineTo(endX, botY);
-      }
-    } else {
-      ctx.lineTo(endX, topY);
-      ctx.lineTo(endX, botY);
+    for (let s = 0; s <= samples; s++) {
+      const frac = s / samples;
+      const tSec = frac * playDur;
+      const amp = evaluateEnvelopeAt(tSec, env);
+      const px = startX + frac * spanW;
+      const py = botY - amp * (botY - topY);
+      ctx.lineTo(px, py);
     }
+    ctx.lineTo(endX, botY);
 
     ctx.strokeStyle = envCol;
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    ctx.lineTo(startX, botY);
     ctx.closePath();
     ctx.fillStyle = envFill;
     ctx.fill();
@@ -764,7 +889,6 @@ export class PadEditor {
       ctx.lineTo(clampedX, h);
       ctx.stroke();
 
-      // Small triangular hardware grip tab at top
       ctx.fillStyle = envCol;
       ctx.beginPath();
       if (isStart) {

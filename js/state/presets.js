@@ -7,7 +7,22 @@
  *   Row 2 (bottom): Pad 1 [idx 6] | Pad 2 [idx 7] | Pad 3 [idx 8]
  */
 
+import { BUILTIN_SOUNDS } from '../audio/synth-drums.js';
+
 export const PAD_DISPLAY_NUMBERS = [7, 8, 9, 4, 5, 6, 1, 2, 3];
+
+export function createDefaultSoundLibrary() {
+  return BUILTIN_SOUNDS.map((s) => ({
+    id: `builtin:${s.id}`,
+    name: s.label,
+    shortLabel: s.shortLabel,
+    sourceType: 'builtin',
+    builtinId: s.id,
+    sampleId: null,
+    color: s.color || 'amber',
+    choke: s.choke || '',
+  }));
+}
 
 export const PAD_COLORS = [
   { id: 'amber', cssVar: '--led-amber' },

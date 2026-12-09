@@ -61,6 +61,55 @@ export function dbToGain(db) {
 }
 
 /**
+ * Computes continuous, jump-free amplitude envelope timing parameters from
+ * attack, hold, and normalized decay (0..1, where 1.0 = FULL natural length).
+ * Shared identically by Web Audio DSP and the Waveform Envelope visualizer.
+ */
+export function computeEnvelopeParams(playDurSec, attack = 0, hold = 0, decayNorm = 1) {
+  const dur = Math.max(0.012, playDurSec);
+  const d = Math.max(0, Math.min(1, decayNorm ?? 1));
+  const atk = Math.min(Math.max(0, attack || 0), dur * 0.9);
+  const hld = Math.min(Math.max(0, hold || 0), Math.max(0, dur - atk));
+  const rem = Math.max(0.006, dur - atk - hld);
+
+  const minRem = Math.min(rem, 0.018);
+  const activeRem = minRem + (rem - minRem) * Math.pow(d, 1.35);
+  const rawFlat = activeRem * Math.pow(d, 2.4);
+  const minTail = Math.min(activeRem, 0.005);
+  const flatDur = Math.max(0, Math.min(rawFlat, activeRem - minTail));
+
+  const fadeStart = atk + hld + flatDur;
+  const totalDur = Math.max(fadeStart + 0.003, atk + hld + activeRem);
+  const power = 1.0 + 1.6 * Math.pow(1 - d, 1.15);
+
+  return {
+    atk,
+    holdEnd: atk + hld,
+    fadeStart,
+    totalDur: Math.min(dur, totalDur),
+    power,
+  };
+}
+
+/**
+ * Evaluates normalized envelope amplitude [0..1] at time tSec.
+ */
+export function evaluateEnvelopeAt(tSec, env) {
+  if (tSec < 0) return 0;
+  if (env.atk > 0.0005 && tSec < env.atk) {
+    return tSec / env.atk;
+  }
+  if (tSec <= env.fadeStart) {
+    return 1;
+  }
+  if (tSec < env.totalDur) {
+    const u = (tSec - env.fadeStart) / Math.max(0.0001, env.totalDur - env.fadeStart);
+    return Math.pow(Math.max(0, 1 - u), env.power);
+  }
+  return 0;
+}
+
+/**
  * Pure voice scheduler — works on both live AudioContext and OfflineAudioContext.
  * Returns a handle allowing Gate release or Choke cutoff.
  */
@@ -150,39 +199,24 @@ export function schedulePadVoice({
     tailNode = filter;
   }
 
-  // 4. Amplitude Envelope (Attack, Hold, Decay — transparent when Decay >= 0.995)
+  // 4. Smooth Continuous Amplitude Envelope (Attack, Hold, Decay)
   const envGain = ctx.createGain();
-  const atk = Math.max(0, Math.min(0.5, pad.attack || 0));
-  const hold = Math.max(0, Math.min(0.8, pad.hold || 0));
-  const decayNorm = pad.decay ?? 1; // 1.0 = full natural length (transparent)
   const velGain = Math.max(0.08, Math.min(1.25, velocity)) * dbToGain(pad.gain || 0);
+  const envParams = computeEnvelopeParams(playDurSec, pad.attack, pad.hold, pad.decay);
+  const envDur = Math.max(0.004, envParams.totalDur);
+  const numPts = Math.min(512, Math.max(128, Math.ceil(envDur * 400)));
+  const curve = new Float32Array(numPts);
 
-  if (atk > 0.001) {
-    envGain.gain.setValueAtTime(0.0001, when);
-    envGain.gain.linearRampToValueAtTime(velGain, when + atk);
-  } else {
-    envGain.gain.setValueAtTime(velGain, when);
+  for (let i = 0; i < numPts; i++) {
+    const t = (i / (numPts - 1)) * envDur;
+    curve[i] = velGain * evaluateEnvelopeAt(t, envParams);
   }
+  if (envParams.atk <= 0.0005) curve[0] = velGain;
+  curve[numPts - 1] = 0;
 
-  let effectiveStopSec = playDurSec;
+  envGain.gain.setValueCurveAtTime(curve, when, envDur);
 
-  if (decayNorm < 0.992) {
-    // Logarithmic decay duration from 18ms up to full sample duration (or 2.4s)
-    const maxDec = Math.max(playDurSec, 0.25);
-    const decSec = 0.018 * Math.pow(maxDec / 0.018, Math.max(0, decayNorm));
-    const decayStart = when + atk + hold;
-    const decayEnd = decayStart + decSec;
-
-    envGain.gain.setValueAtTime(velGain, decayStart);
-    envGain.gain.exponentialRampToValueAtTime(0.0001, decayEnd);
-    envGain.gain.linearRampToValueAtTime(0, decayEnd + 0.005);
-    effectiveStopSec = Math.min(playDurSec, atk + hold + decSec + 0.012);
-  } else {
-    // Clean anti-click end fade right at trim end
-    const fadeStart = Math.max(when + atk, when + playDurSec - 0.005);
-    envGain.gain.setValueAtTime(velGain, fadeStart);
-    envGain.gain.linearRampToValueAtTime(0, when + playDurSec);
-  }
+  const effectiveStopSec = Math.min(playDurSec, envDur + 0.008);
 
   tailNode.connect(envGain);
   tailNode = envGain;

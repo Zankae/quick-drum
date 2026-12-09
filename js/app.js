@@ -6,11 +6,11 @@
 
 import { AudioEngine } from './audio/engine.js';
 import { Looper } from './audio/looper.js';
-import { BUILTIN_SOUNDS } from './audio/synth-drums.js';
 import { downloadWavBlob, renderLoopToWav } from './audio/wav-export.js';
 import {
   clonePads,
   createDefaultPad,
+  createDefaultSoundLibrary,
   getBuiltinPresets,
   PAD_COLORS,
   PAD_DISPLAY_NUMBERS,
@@ -44,6 +44,7 @@ class QuickDrumApp {
     this.engine = new AudioEngine();
     this.builtinPresets = getBuiltinPresets();
     this.userPresets = [];
+    this.soundLibrary = createDefaultSoundLibrary();
     this.activePresetId = 'basic-drums';
     this.pads = clonePads(this.builtinPresets.find((p) => p.id === 'basic-drums').pads);
     this.customBuffers = new Map(); // sampleId -> AudioBuffer
@@ -429,6 +430,7 @@ class QuickDrumApp {
       backdropEl: this.editorBackdrop,
       getPad: (idx) => this.pads[idx],
       getPadBuffer: (idx) => this.getPadBuffer(idx),
+      getSoundLibrary: () => this.soundLibrary,
       onUpdatePad: (idx, patch) => {
         Object.assign(this.pads[idx], patch);
         this._renderSinglePad(idx);
@@ -447,21 +449,78 @@ class QuickDrumApp {
         await this.engine.unlock();
         await this.importSampleFile(idx, file);
       },
-      onSelectBuiltin: (idx, soundId) => {
-        this.engine.unlock();
-        const meta = BUILTIN_SOUNDS.find((s) => s.id === soundId);
-        if (!meta) return;
-        this.pads[idx] = createDefaultPad(idx, {
-          name: meta.shortLabel,
-          sourceType: 'builtin',
-          builtinId: meta.id,
-          color: meta.color,
-          choke: meta.choke || '',
-        });
+      onSelectLibrarySound: async (idx, entry) => {
+        await this.engine.unlock();
+        if (!entry) return;
+        const baseOverrides = {
+          name: (entry.shortLabel || entry.name || 'SOUND').slice(0, 14).toUpperCase(),
+          sourceType: entry.sourceType,
+          builtinId: entry.sourceType === 'builtin' ? entry.builtinId : null,
+          sampleId: entry.sourceType === 'custom' ? entry.sampleId : null,
+          color: entry.color || 'amber',
+          choke: entry.choke || '',
+          ...(entry.params || {}),
+        };
+        this.pads[idx] = createDefaultPad(idx, baseOverrides);
+
+        if (entry.sourceType === 'custom' && entry.sampleId && !this.customBuffers.has(entry.sampleId)) {
+          await this._decodeCustomPadSamples([this.pads[idx]]);
+        }
+
         this._renderSinglePad(idx);
         const buf = this.getPadBuffer(idx);
-        if (buf) this.engine.triggerPad(this.pads[idx], buf, null, 1);
+        if (buf) {
+          this.engine.triggerPad(this.pads[idx], buf, null, 1);
+          this._flashPad(idx, 0);
+        }
         this._persistWorkingKit();
+      },
+      onAddPadToLibrary: async (idx) => {
+        const pad = this.pads[idx];
+        if (!pad || pad.sourceType === 'empty') return;
+        const displayName = (pad.name || 'SOUND').trim().slice(0, 18);
+        const entry = {
+          id: `snd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          name: displayName,
+          shortLabel: displayName.slice(0, 14).toUpperCase(),
+          sourceType: pad.sourceType,
+          builtinId: pad.sourceType === 'builtin' ? pad.builtinId : null,
+          sampleId: pad.sourceType === 'custom' ? pad.sampleId : null,
+          color: pad.color || 'amber',
+          choke: pad.choke || '',
+          params: {
+            trimStart: pad.trimStart,
+            trimEnd: pad.trimEnd,
+            attack: pad.attack,
+            hold: pad.hold,
+            decay: pad.decay,
+            gain: pad.gain,
+            pan: pad.pan,
+            tune: pad.tune,
+            filter: pad.filter,
+            resonance: pad.resonance,
+            drive: pad.drive,
+            crush: pad.crush,
+            reverb: pad.reverb,
+            echo: pad.echo,
+            reverse: pad.reverse,
+            gate: pad.gate,
+          },
+        };
+        this.soundLibrary = [...this.soundLibrary, entry];
+        await saveMeta('soundLibrary', this.soundLibrary);
+        this._showStatus('SAVED');
+      },
+      onRemoveLibrarySound: (soundId) => {
+        this.soundLibrary = this.soundLibrary.filter((item) => item.id !== soundId);
+        saveMeta('soundLibrary', this.soundLibrary);
+      },
+      onRestoreSoundLibrary: () => {
+        const defaults = createDefaultSoundLibrary();
+        const existingIds = new Set(this.soundLibrary.map((s) => s.id));
+        const toAdd = defaults.filter((d) => !existingIds.has(d.id));
+        this.soundLibrary = [...toAdd, ...this.soundLibrary];
+        saveMeta('soundLibrary', this.soundLibrary);
       },
       onClearPad: (idx) => {
         this.pads[idx] = createDefaultPad(idx);
@@ -580,6 +639,11 @@ class QuickDrumApp {
   async _hydrateFromStorage() {
     this.userPresets = await listUserPresets();
 
+    const savedLibrary = await loadMeta('soundLibrary');
+    if (Array.isArray(savedLibrary)) {
+      this.soundLibrary = savedLibrary;
+    }
+
     const savedPresetId = await loadMeta('activePresetId');
     const workingKit = await loadMeta('workingKit');
 
@@ -592,6 +656,9 @@ class QuickDrumApp {
     }
 
     this._renderPresetMenu();
+    if (this.editor.isOpen) {
+      this.editor.refresh();
+    }
   }
 
   async _decodeCustomPadSamples(pads) {
