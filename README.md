@@ -1,2 +1,14 @@
-# quick-drum
-An app to quickly play some drums on pads and record loops.
+# Quick Drum
+
+Minimalist 3×3 iPad drum pad sampler & DAW loop station PWA.
+
+**Live App (Install as PWA on iPad Safari → Share → Add to Home Screen):**
+https://zankae.github.io/quick-drum/
+
+## Features
+- **3×3 Square Pads**: Multi-touch MPC-style pad matrix with choke groups (`A`/`B`), LED velocity feedback, and drag-and-drop or file-picker sample import.
+- **Hold-to-Edit Sound Shaper**: Long-press any pad to open its editor — interactive waveform trim, live amplitude envelope (`ATK`, `HOLD`, `DEC`), `TUNE`, `PAN`, `GAIN`, bipolar LP/HP `FILT` + `RES`, analog `DRIVE`, lo-fi `CRUSH`, room `VERB`, tempo-synced dub `ECHO`, `REV`, and `GATE`.
+- **DAW × Loop Pedal Looper**: Arm loop recording so it triggers automatically on your first drum hit, close seamlessly in `FREE` (pedal) or `SYNC` (bar-snapped) mode, layer undoable overdubs, toggle metronome & non-destructive 1/16 quantize, and adjust BPM via stepper, vertical scrub, or tap tempo.
+- **Presets & Local Storage**: Ships with `Init` (empty) and `Basic Drums` (Kick, Snare, Closed HH, Open HH, Crash, Ride), plus custom user presets & imported audio samples persisted offline in IndexedDB.
+- **Seamless `.wav` Export**: Offline 16-bit stereo PCM rendering with seamless tail wraparound.
+- **Dark & Light Themes**: Starts in obsidian matte dark mode with a warm ceramic light theme toggle.

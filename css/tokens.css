@@ -1,0 +1,191 @@
+/* Quick Drum — Design System Tokens
+ * Hardware-inspired tactile minimalism (Braun / Akai / Elektron)
+ * Dark theme default; Light theme toggled via [data-theme="light"]
+ */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Chassis & Surfaces */
+  --bg-chassis: #111214;
+  --bg-surface: #181A1D;
+  --bg-elevated: #202328;
+  --bg-well: #0D0E10;
+  --bg-overlay: rgba(10, 11, 13, 0.72);
+  --bg-popover: #1D2025;
+
+  /* Pad Materials */
+  --pad-empty-bg: #17191C;
+  --pad-empty-border: rgba(255, 255, 255, 0.045);
+  --pad-empty-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.03);
+
+  --pad-loaded-bg: linear-gradient(168deg, #272A30 0%, #1F2227 100%);
+  --pad-loaded-bg-active: linear-gradient(168deg, #2D3138 0%, #24282E 100%);
+  --pad-loaded-border: rgba(255, 255, 255, 0.085);
+  --pad-loaded-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  --pad-loaded-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.35),
+    0 6px 14px rgba(0, 0, 0, 0.42),
+    0 2px 4px rgba(0, 0, 0, 0.32);
+  --pad-pressed-shadow:
+    inset 0 2px 8px rgba(0, 0, 0, 0.52),
+    0 1px 2px rgba(0, 0, 0, 0.3);
+
+  /* Controls & Buttons */
+  --btn-bg: #22252A;
+  --btn-bg-hover: #2A2E35;
+  --btn-bg-active: #191B1F;
+  --btn-border: rgba(255, 255, 255, 0.08);
+  --btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.35);
+
+  /* Borders & Hairlines */
+  --hairline: rgba(255, 255, 255, 0.07);
+  --hairline-strong: rgba(255, 255, 255, 0.13);
+
+  /* Ink / Typography */
+  --ink-primary: #ECEAE4;
+  --ink-secondary: #989B9F;
+  --ink-muted: #5C6066;
+  --ink-inverse: #121315;
+
+  /* Hardware Signal Accents (Warm Vermilion / Amber / Ivory — zero purple) */
+  --accent: #E86A33;
+  --accent-soft: rgba(232, 106, 51, 0.16);
+  --accent-glow: rgba(232, 106, 51, 0.42);
+
+  --signal-rec: #E0433E;
+  --signal-rec-glow: rgba(224, 67, 62, 0.45);
+  --signal-overdub: #E8962E;
+  --signal-overdub-glow: rgba(232, 150, 46, 0.42);
+  --signal-play: #ECEAE4;
+  --signal-metro: #D6A14A;
+
+  /* Waveform & Canvas */
+  --canvas-bg: #101114;
+  --canvas-grid: rgba(255, 255, 255, 0.055);
+  --canvas-wave: rgba(236, 234, 228, 0.42);
+  --canvas-wave-active: rgba(236, 234, 228, 0.88);
+  --canvas-trim-mask: rgba(8, 9, 11, 0.62);
+  --canvas-env: #E86A33;
+  --canvas-env-fill: rgba(232, 106, 51, 0.14);
+  --canvas-playhead: #ECEAE4;
+
+  /* Knob / Rotary Hardware */
+  --knob-track: #2D3138;
+  --knob-body: linear-gradient(155deg, #2C3037 0%, #1C1F24 100%);
+  --knob-shadow: 0 3px 8px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --knob-pointer: #ECEAE4;
+
+  /* Pad Accent Palette (Muted Industrial Hardware LEDs) */
+  --led-amber: #E86A33;
+  --led-sand: #D8A456;
+  --led-sage: #6EA587;
+  --led-steel: #6894B8;
+  --led-crimson: #D9544D;
+  --led-ivory: #DDD9CE;
+
+  /* Elevation & Radius */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --radius-pill: 999px;
+
+  /* Typography */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Monaco, monospace;
+
+  /* Motion */
+  --ease-snappy: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Surface Micro-Grain Opacity */
+  --grain-opacity: 0.032;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Chassis & Surfaces — Braun Warm Ceramic & Brushed Aluminum */
+  --bg-chassis: #E9E6DF;
+  --bg-surface: #F3F1EC;
+  --bg-elevated: #FAF9F5;
+  --bg-well: #DFDCD4;
+  --bg-overlay: rgba(24, 25, 28, 0.38);
+  --bg-popover: #FAF9F6;
+
+  /* Pad Materials */
+  --pad-empty-bg: #E2DFD7;
+  --pad-empty-border: rgba(25, 27, 30, 0.065);
+  --pad-empty-shadow: inset 0 2px 5px rgba(25, 27, 30, 0.11), 0 1px 0 rgba(255, 255, 255, 0.65);
+
+  --pad-loaded-bg: linear-gradient(168deg, #FDFCFA 0%, #F2F0EA 100%);
+  --pad-loaded-bg-active: linear-gradient(168deg, #FFFFFF 0%, #F7F5F0 100%);
+  --pad-loaded-border: rgba(25, 27, 30, 0.09);
+  --pad-loaded-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --pad-loaded-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -2px 3px rgba(25, 27, 30, 0.06),
+    0 6px 14px rgba(25, 27, 30, 0.10),
+    0 1px 3px rgba(25, 27, 30, 0.08);
+  --pad-pressed-shadow:
+    inset 0 2px 6px rgba(25, 27, 30, 0.14),
+    0 1px 2px rgba(25, 27, 30, 0.06);
+
+  /* Controls & Buttons */
+  --btn-bg: #F6F5F0;
+  --btn-bg-hover: #FFFFFF;
+  --btn-bg-active: #E6E3DC;
+  --btn-border: rgba(25, 27, 30, 0.09);
+  --btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 2px 5px rgba(25, 27, 30, 0.08);
+
+  /* Borders & Hairlines */
+  --hairline: rgba(25, 27, 30, 0.08);
+  --hairline-strong: rgba(25, 27, 30, 0.15);
+
+  /* Ink / Typography */
+  --ink-primary: #1C1E21;
+  --ink-secondary: #63676E;
+  --ink-muted: #9A9EA4;
+  --ink-inverse: #F8F7F4;
+
+  /* Hardware Signal Accents */
+  --accent: #D95326;
+  --accent-soft: rgba(217, 83, 38, 0.12);
+  --accent-glow: rgba(217, 83, 38, 0.34);
+
+  --signal-rec: #D43B35;
+  --signal-rec-glow: rgba(212, 59, 53, 0.36);
+  --signal-overdub: #D47E1A;
+  --signal-overdub-glow: rgba(212, 126, 26, 0.34);
+  --signal-play: #1C1E21;
+  --signal-metro: #B87D1E;
+
+  /* Waveform & Canvas */
+  --canvas-bg: #E5E2DA;
+  --canvas-grid: rgba(25, 27, 30, 0.075);
+  --canvas-wave: rgba(28, 30, 33, 0.35);
+  --canvas-wave-active: rgba(28, 30, 33, 0.85);
+  --canvas-trim-mask: rgba(215, 211, 202, 0.70);
+  --canvas-env: #D95326;
+  --canvas-env-fill: rgba(217, 83, 38, 0.14);
+  --canvas-playhead: #1C1E21;
+
+  /* Knob / Rotary Hardware */
+  --knob-track: #D4D0C7;
+  --knob-body: linear-gradient(155deg, #FFFFFF 0%, #ECE9E1 100%);
+  --knob-shadow: 0 3px 7px rgba(25, 27, 30, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --knob-pointer: #1C1E21;
+
+  /* Pad Accent Palette */
+  --led-amber: #D95326;
+  --led-sand: #C48A2C;
+  --led-sage: #488565;
+  --led-steel: #42729B;
+  --led-crimson: #CC3D36;
+  --led-ivory: #52565E;
+
+  --grain-opacity: 0.022;
+}

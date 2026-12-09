@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#141619"/>
+  <rect x="64" y="64" width="384" height="384" rx="44" fill="#0D0E10" stroke="#2A2E35" stroke-width="4"/>
+  <!-- 3x3 Tactile Drum Pads -->
+  <!-- Row 1 -->
+  <rect x="92" y="92" width="96" height="96" rx="18" fill="#252930"/>
+  <rect x="208" y="92" width="96" height="96" rx="18" fill="#1C1F24"/>
+  <rect x="324" y="92" width="96" height="96" rx="18" fill="#252930"/>
+  <!-- Row 2 -->
+  <rect x="92" y="208" width="96" height="96" rx="18" fill="#1C1F24"/>
+  <rect x="208" y="208" width="96" height="96" rx="18" fill="#1C1F24"/>
+  <rect x="324" y="208" width="96" height="96" rx="18" fill="#252930"/>
+  <!-- Row 3 -->
+  <rect x="92" y="324" width="96" height="96" rx="18" fill="#E86A33"/>
+  <rect x="208" y="324" width="96" height="96" rx="18" fill="#2B2F37"/>
+  <rect x="324" y="324" width="96" height="96" rx="18" fill="#2B2F37"/>
+  <!-- Hardware LED Dots -->
+  <circle cx="168" cy="112" r="6" fill="#DDD9CE"/>
+  <circle cx="400" cy="112" r="6" fill="#6EA587"/>
+  <circle cx="400" cy="228" r="6" fill="#6894B8"/>
+  <circle cx="168" cy="344" r="6" fill="#FFFFFF"/>
+  <circle cx="284" cy="344" r="6" fill="#D8A456"/>
+  <circle cx="400" cy="344" r="6" fill="#6894B8"/>
+</svg>

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Quick Drum — Pad Sampler &amp; Looper</title>
+  <meta name="description" content="Minimalist 3x3 iPad drum pad sampler and DAW loop station PWA with sample import, envelope shaping, presets, and WAV export." />
+
+  <!-- PWA & iPadOS Standalone App Configuration -->
+  <meta name="theme-color" content="#111214" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Quick Drum" />
+  <meta name="mobile-web-app-capable" content="yes" />
+
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+
+  <!-- Modern Precision Typography (with crisp system fallbacks offline) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="./css/tokens.css" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Minimal Hardware Header -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <span></span><span></span><span></span>
+          <span></span><span></span><span></span>
+          <span></span><span></span><span></span>
+        </span>
+        <h1 class="brand-title">Quick Drum</h1>
+      </div>
+
+      <div class="preset-wrapper">
+        <button
+          type="button"
+          class="preset-trigger"
+          id="preset-trigger"
+          aria-haspopup="listbox"
+          aria-expanded="false"
+        >
+          <span id="preset-label">Basic Drums</span>
+          <span class="preset-chevron" aria-hidden="true"></span>
+        </button>
+
+        <div class="preset-popover" id="preset-popover" role="listbox" aria-label="Presets">
+          <div class="preset-list" id="preset-list"></div>
+          <div class="preset-divider"></div>
+          <div class="preset-save-row">
+            <input
+              type="text"
+              id="preset-save-input"
+              class="preset-save-input"
+              maxlength="22"
+              placeholder="Preset name"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="button" id="preset-save-btn" class="preset-save-btn">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button
+          type="button"
+          class="icon-btn"
+          id="export-wav-btn"
+          aria-label="Export WAV"
+          disabled
+        ></button>
+        <button
+          type="button"
+          class="icon-btn"
+          id="theme-toggle-btn"
+          aria-label="Toggle theme"
+        ></button>
+      </div>
+    </header>
+
+    <!-- Center 3x3 Perfect Square Pad Matrix -->
+    <main class="stage" aria-label="Drum Pads">
+      <div class="pad-grid" id="pad-grid"></div>
+    </main>
+
+    <!-- Bottom DAW × Loop Pedal Transport Dock -->
+    <footer class="transport-dock" aria-label="Loop Transport">
+      <div class="timeline-strip" id="timeline-strip">
+        <canvas class="timeline-canvas" id="timeline-canvas"></canvas>
+      </div>
+
+      <div class="transport-row">
+        <div class="transport-group">
+          <button
+            type="button"
+            class="loop-trigger-btn"
+            id="loop-trigger-btn"
+            data-state="idle"
+            aria-label="Arm loop recording"
+          ></button>
+          <button
+            type="button"
+            class="t-btn"
+            id="play-pause-btn"
+            aria-label="Play"
+          ></button>
+          <button
+            type="button"
+            class="t-btn"
+            id="undo-btn"
+            aria-label="Undo"
+            disabled
+          ></button>
+          <button
+            type="button"
+            class="t-btn"
+            id="clear-btn"
+            aria-label="Clear loop"
+            disabled
+          ></button>
+        </div>
+
+        <div class="transport-group">
+          <button
+            type="button"
+            class="t-btn"
+            id="metronome-btn"
+            aria-label="Metronome"
+            aria-pressed="false"
+          ></button>
+
+          <div class="mode-pill" role="group" aria-label="Loop Timing Mode">
+            <button type="button" class="mode-opt is-active" id="mode-free-btn">FREE</button>
+            <button type="button" class="mode-opt" id="mode-sync-btn">SYNC</button>
+          </div>
+
+          <button
+            type="button"
+            class="t-btn"
+            id="quantize-btn"
+            aria-label="Quantize"
+            aria-pressed="false"
+          >Q</button>
+
+          <div class="bpm-control" aria-label="Tempo BPM">
+            <button type="button" class="bpm-step" id="bpm-dec-btn" aria-label="Decrease BPM">&minus;</button>
+            <div class="bpm-display" id="bpm-display" role="button" tabindex="0" aria-label="BPM drag or tap tempo">
+              <span class="bpm-value" id="bpm-value">116</span>
+              <span class="bpm-unit">BPM</span>
+            </div>
+            <button type="button" class="bpm-step" id="bpm-inc-btn" aria-label="Increase BPM">+</button>
+          </div>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Pad Edit Sheet Modal (Opens on long-press of any pad) -->
+  <div class="editor-backdrop" id="editor-backdrop" aria-hidden="true"></div>
+
+  <!-- Subtle 1-word status pill -->
+  <div class="status-pill" id="status-pill" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
