@@ -1,4 +1,14 @@
 {
   "version": 1,
-  "sounds": []
+  "sounds": [
+    {
+      "id": "pub_1796859571672_s72r",
+      "name": "NEW DRUM",
+      "shortLabel": "NEW DRUM",
+      "file": "sounds/pub_1796859571672_s72r-new-drum.wav",
+      "color": "amber",
+      "choke": "",
+      "publishedAt": 1796859577401
+    }
+  ]
 }
