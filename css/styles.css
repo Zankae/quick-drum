@@ -4003,6 +4003,293 @@ input:focus-visible {
   }
 }
 
+/* ==========================================================================
+   Categorized Sounds & Shared GitHub Presets (Popovers + Save In-Place)
+   ========================================================================== */
+
+.preset-trigger-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.preset-trigger-title > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset-dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent-glow);
+  flex: 0 0 auto;
+  display: none;
+}
+
+.preset-dirty-dot.is-visible {
+  display: inline-block;
+}
+
+.preset-popover {
+  width: 320px;
+  padding: 8px;
+}
+
+.preset-item {
+  gap: 6px;
+  height: 36px;
+  padding: 0 8px 0 10px;
+}
+
+.preset-item-delete {
+  width: 24px;
+  height: 24px;
+  margin-left: 0;
+}
+
+.preset-item-delete svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Horizontal Scrollable Category Filter Strip */
+.cat-strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--hairline);
+  scrollbar-width: none;
+}
+
+.cat-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.cat-chip {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-well);
+  border: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.cat-chip:hover {
+  color: var(--ink-primary);
+  border-color: var(--hairline-strong);
+}
+
+.cat-chip.is-active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--accent);
+}
+
+/* Minimal Hairline Category Section Headers */
+.cat-group-label {
+  padding: 6px 10px 2px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  user-select: none;
+}
+
+.cat-group-label:first-child {
+  padding-top: 2px;
+}
+
+/* Compact Hardware Category Select */
+.cat-select {
+  height: 34px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  border: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  cursor: pointer;
+  flex: 0 0 auto;
+  max-width: 112px;
+  transition: border-color 130ms ease;
+}
+
+.cat-select:hover:not(:disabled),
+.cat-select:focus {
+  border-color: var(--hairline-strong);
+}
+
+.cat-select:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.cat-select option {
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+}
+
+.cat-select.is-modal {
+  height: 34px;
+  max-width: 118px;
+}
+
+/* Save Changes to Existing Active Preset Row */
+.preset-update-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 2px;
+}
+
+.preset-update-row[hidden] {
+  display: none;
+}
+
+.preset-update-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.preset-update-btn:hover:not(:disabled) {
+  background: var(--btn-bg-hover);
+  border-color: var(--hairline-strong);
+}
+
+.preset-update-btn.is-dirty {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
+  color: var(--accent);
+}
+
+.preset-update-btn.is-dirty:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: transparent;
+  color: #FFFFFF;
+}
+
+.preset-update-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* New Preset Save Box (Name + Genre + Save Private / Publish Public) */
+.preset-save-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.preset-save-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0 2px 2px;
+}
+
+.preset-save-btn {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.preset-save-btn.is-public {
+  border-color: color-mix(in srgb, var(--led-sage) 42%, var(--btn-border));
+  background: color-mix(in srgb, var(--led-sage) 10%, var(--btn-bg));
+  color: var(--ink-primary);
+}
+
+.preset-save-btn.is-public:hover:not(:disabled) {
+  background: var(--led-sage);
+  border-color: transparent;
+  color: #111214;
+}
+
+.preset-save-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Sound Library Popover Category Save Footer */
+.sound-popover {
+  width: 316px;
+  padding: 8px;
+}
+
+.sound-save-cat-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px;
+}
+
+.sound-save-cat-row .cat-select {
+  height: 32px;
+  max-width: 96px;
+  font-size: 10px;
+  padding: 0 6px;
+}
+
+.sound-save-cat-row .sound-action-btn.is-save {
+  flex: 1 1 auto;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 10px;
+}
+
+.sound-save-cat-row .sound-action-btn.is-clear {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 9px;
+  font-size: 10px;
+}
+
+/* Phone Popover Viewport Fit */
+@media (max-width: 680px) {
+  .preset-popover {
+    width: min(320px, calc(100vw - 20px));
+  }
+
+  .sound-popover {
+    width: min(312px, calc(100vw - 28px));
+  }
+}
+
+
 
 
 

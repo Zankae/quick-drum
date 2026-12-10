@@ -13,7 +13,12 @@ import {
   renderSynthPatch,
   SYNTH_WAVEFORMS,
 } from '../audio/drum-synth.js';
-import { PAD_COLORS, PAD_DISPLAY_NUMBERS } from '../state/presets.js';
+import {
+  inferSoundCategory,
+  PAD_COLORS,
+  PAD_DISPLAY_NUMBERS,
+  SOUND_CATEGORIES,
+} from '../state/presets.js';
 import { ICONS } from './icons.js';
 
 const OSC_KNOBS = [
@@ -470,6 +475,9 @@ export class DrumSynthView {
             autocomplete="off"
             spellcheck="false"
           />
+          <select class="cat-select is-modal" id="synth-save-category" aria-label="Sound Category">
+            ${SOUND_CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join('')}
+          </select>
           <button type="button" class="icon-btn" id="synth-save-close-btn" aria-label="Close">
             ${ICONS.close}
           </button>
@@ -510,6 +518,7 @@ export class DrumSynthView {
     `;
 
     this.saveNameInput = this.saveBackdropEl.querySelector('#synth-save-name');
+    this.saveCategorySelect = this.saveBackdropEl.querySelector('#synth-save-category');
     this.saveCloseBtn = this.saveBackdropEl.querySelector('#synth-save-close-btn');
     this.downloadWavBtn = this.saveBackdropEl.querySelector('#synth-download-wav-btn');
     this.saveLibraryBtn = this.saveBackdropEl.querySelector('#synth-save-library-btn');
@@ -573,19 +582,21 @@ export class DrumSynthView {
     this.saveLibraryBtn.addEventListener('click', async () => {
       const buf = this.ensureRenderedBuffer();
       const name = this._getCleanSoundName();
-      await this.onSaveToLibrary(buf, name);
+      const category = this.saveCategorySelect.value;
+      await this.onSaveToLibrary(buf, name, category);
     });
 
     this.publishPublicBtn.addEventListener('click', async () => {
       if (this._isPublishing || !this.onPublishPublic) return;
       const buf = this.ensureRenderedBuffer();
       const name = this._getCleanSoundName();
+      const category = this.saveCategorySelect.value;
       this._isPublishing = true;
       this.publishPublicBtn.disabled = true;
       this.publishPublicBtn.classList.add('is-busy');
       this.publishPublicBtn.innerHTML = `${ICONS.spinner}<span>Publishing</span>`;
       try {
-        await this.onPublishPublic(buf, name);
+        await this.onPublishPublic(buf, name, category);
       } finally {
         this._isPublishing = false;
         this.publishPublicBtn.disabled = false;
@@ -633,7 +644,9 @@ export class DrumSynthView {
   openSaveModal() {
     this.ensureRenderedBuffer();
     this._clearPendingOverride();
-    this.saveNameInput.value = this.patch.patchName || 'SYNTH DRUM';
+    const cleanName = this.patch.patchName || 'SYNTH DRUM';
+    this.saveNameInput.value = cleanName;
+    this.saveCategorySelect.value = inferSoundCategory(cleanName);
     this._renderMiniPadGrid();
     this.saveBackdropEl.classList.add('is-open');
     this.saveBackdropEl.setAttribute('aria-hidden', 'false');

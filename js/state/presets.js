@@ -11,11 +11,82 @@ import { BUILTIN_SOUNDS } from '../audio/synth-drums.js';
 
 export const PAD_DISPLAY_NUMBERS = [7, 8, 9, 4, 5, 6, 1, 2, 3];
 
+export const SOUND_CATEGORIES = [
+  'Kicks',
+  'Snares',
+  'Hi-Hats',
+  'Cymbals',
+  'Claps',
+  'Toms',
+  'Perc',
+  '808 / Bass',
+  'FX',
+  'Other',
+];
+
+export const PRESET_CATEGORIES = [
+  'Essential',
+  'Hip-Hop',
+  'Trap',
+  'House',
+  'Techno',
+  'Lo-Fi',
+  'DnB',
+  'Pop',
+  'Rock',
+  'Acoustic',
+  'Electronic',
+  'Experimental',
+];
+
+const BUILTIN_SOUND_CATEGORIES = {
+  kick: 'Kicks',
+  snare: 'Snares',
+  'closed-hh': 'Hi-Hats',
+  'open-hh': 'Hi-Hats',
+  crash: 'Cymbals',
+  ride: 'Cymbals',
+  clap: 'Claps',
+  rim: 'Perc',
+  'tom-hi': 'Toms',
+  'tom-lo': 'Toms',
+  shaker: 'Perc',
+  'sub-808': '808 / Bass',
+};
+
+export function inferSoundCategory(name = '', builtinId = null) {
+  if (builtinId && BUILTIN_SOUND_CATEGORIES[builtinId]) {
+    return BUILTIN_SOUND_CATEGORIES[builtinId];
+  }
+  const s = String(name || '').toLowerCase();
+  if (/\b(808|sub|bass)\b/.test(s)) return '808 / Bass';
+  if (/\b(kick|bd|kck)\b|kick/.test(s)) return 'Kicks';
+  if (/\b(snare|snr|sd)\b|snare/.test(s)) return 'Snares';
+  if (/(hi[\s-]?hat|\bhh\b|hat)/.test(s)) return 'Hi-Hats';
+  if (/(crash|ride|cym|splash|china)/.test(s)) return 'Cymbals';
+  if (/(clap|\bcp\b|snap)/.test(s)) return 'Claps';
+  if (/\btom\b|tom/.test(s)) return 'Toms';
+  if (/(rim|shaker|perc|tamb|cowbell|conga|bongo|clave|wood|bell|maraca)/.test(s)) return 'Perc';
+  if (/(fx|riser|zap|laser|noise|sweep|impact|vox|vocal)/.test(s)) return 'FX';
+  return 'Other';
+}
+
+export function normalizeSoundCategory(category, name = '', builtinId = null) {
+  if (category && SOUND_CATEGORIES.includes(category)) return category;
+  return inferSoundCategory(name, builtinId);
+}
+
+export function normalizePresetCategory(category) {
+  if (category && PRESET_CATEGORIES.includes(category)) return category;
+  return 'Essential';
+}
+
 export function createDefaultSoundLibrary() {
   return BUILTIN_SOUNDS.map((s) => ({
     id: `builtin:${s.id}`,
     name: s.label,
     shortLabel: s.shortLabel,
+    category: inferSoundCategory(s.label, s.id),
     sourceType: 'builtin',
     visibility: 'public',
     origin: 'builtin',
@@ -145,6 +216,9 @@ export function getBuiltinPresets() {
     {
       id: 'init',
       name: 'Init',
+      category: 'Essential',
+      visibility: 'public',
+      origin: 'builtin',
       builtin: true,
       bpm: 116,
       pads: createEmptyPads(),
@@ -152,6 +226,9 @@ export function getBuiltinPresets() {
     {
       id: 'basic-drums',
       name: 'Basic Drums',
+      category: 'Essential',
+      visibility: 'public',
+      origin: 'builtin',
       builtin: true,
       bpm: 116,
       pads: createBasicDrumsPads(),

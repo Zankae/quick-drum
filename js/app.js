@@ -9,11 +9,14 @@ import { Looper } from './audio/looper.js';
 import { cloneMasterFx, createDefaultMasterFx } from './audio/master-fx.js';
 import { downloadWavBlob, encodeAudioBufferToWavBlob, renderLoopToWav } from './audio/wav-export.js';
 import {
+  deletePublicPresetFromGitHub,
   deletePublicSoundFromGitHub,
+  fetchPublicPresetList,
   fetchPublicSoundBytes,
   fetchPublicSoundList,
   isSyncConnected,
   loadSyncConfig,
+  publishPresetToGitHub,
   publishSoundToGitHub,
 } from './state/github-sync.js';
 import {
@@ -21,8 +24,12 @@ import {
   createDefaultPad,
   createDefaultSoundLibrary,
   getBuiltinPresets,
+  inferSoundCategory,
+  normalizePresetCategory,
+  normalizeSoundCategory,
   PAD_COLORS,
   PAD_DISPLAY_NUMBERS,
+  PRESET_CATEGORIES,
 } from './state/presets.js';
 import {
   deleteUserPreset,
@@ -57,6 +64,8 @@ class QuickDrumApp {
     this.engine = new AudioEngine();
     this.builtinPresets = getBuiltinPresets();
     this.userPresets = [];
+    this.publicPresets = []; // Synced from GitHub presets/manifest.json
+    this.hiddenPublicPresetIds = new Set();
     this.localSoundLibrary = createDefaultSoundLibrary();
     this.publicSoundLibrary = []; // Synced from GitHub sounds/manifest.json
     this.hiddenPublicIds = new Set();
@@ -72,6 +81,11 @@ class QuickDrumApp {
     this._isExporting = false;
     this._padDrag = null;
     this._pendingDragFinish = null;
+    this._selectedPresetCategory = 'All';
+    this._pendingPublicPresetDelete = null;
+    this._publishingPresetId = null;
+    this._presetBusy = false;
+    this._presetDirty = false;
 
     this.looper = new Looper({
       engine: this.engine,
@@ -121,10 +135,25 @@ class QuickDrumApp {
 
     this.presetTrigger = document.getElementById('preset-trigger');
     this.presetLabel = document.getElementById('preset-label');
+    this.presetDirtyDot = document.getElementById('preset-dirty-dot');
     this.presetPopover = document.getElementById('preset-popover');
+    this.presetCatStrip = document.getElementById('preset-cat-strip');
     this.presetList = document.getElementById('preset-list');
+    this.presetConfirmBar = document.getElementById('preset-confirm-bar');
+    this.presetConfirmText = document.getElementById('preset-confirm-text');
+    this.presetConfirmCancel = document.getElementById('preset-confirm-cancel');
+    this.presetConfirmOk = document.getElementById('preset-confirm-ok');
+    this.presetUpdateRow = document.getElementById('preset-update-row');
+    this.presetUpdateCat = document.getElementById('preset-update-cat');
+    this.presetUpdateBtn = document.getElementById('preset-update-btn');
     this.presetSaveInput = document.getElementById('preset-save-input');
+    this.presetSaveCat = document.getElementById('preset-save-cat');
     this.presetSaveBtn = document.getElementById('preset-save-btn');
+    this.presetPublishBtn = document.getElementById('preset-publish-btn');
+
+    const genreOptionsHtml = PRESET_CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join('');
+    this.presetUpdateCat.innerHTML = genreOptionsHtml;
+    this.presetSaveCat.innerHTML = genreOptionsHtml;
 
     this.exportBtn = document.getElementById('export-wav-btn');
     this.syncBtn = document.getElementById('sync-btn');
@@ -914,9 +943,10 @@ class QuickDrumApp {
       backdropEl: this.syncBackdrop,
       onConfigChanged: () => {
         this._updateSyncIndicator();
+        this._renderPresetMenu();
         if (this.editor && this.editor.isOpen) this.editor.refresh();
       },
-      onSyncNow: () => this.syncPublicSounds(),
+      onSyncNow: () => this.syncPublicLibrary(),
     });
     this._updateSyncIndicator();
   }
@@ -937,6 +967,7 @@ class QuickDrumApp {
       seen.add(item.id);
       merged.push({
         ...item,
+        category: normalizeSoundCategory(item.category, item.name, item.builtinId),
         visibility: item.visibility || (item.sourceType === 'builtin' ? 'public' : 'private'),
         origin: item.origin || (item.sourceType === 'builtin' ? 'builtin' : 'local'),
       });
@@ -946,10 +977,21 @@ class QuickDrumApp {
     for (const pub of this.publicSoundLibrary) {
       if (!pub || seen.has(pub.id) || this.hiddenPublicIds.has(pub.id)) continue;
       seen.add(pub.id);
-      merged.push(pub);
+      merged.push({
+        ...pub,
+        category: normalizeSoundCategory(pub.category, pub.name, pub.builtinId),
+      });
     }
 
     return merged;
+  }
+
+  async syncPublicLibrary() {
+    const [sounds, presets] = await Promise.all([
+      this.syncPublicSounds(),
+      this.syncPublicPresets(),
+    ]);
+    return { sounds, presets };
   }
 
   async syncPublicSounds() {
@@ -963,6 +1005,17 @@ class QuickDrumApp {
       return list.length;
     }
     return this.publicSoundLibrary.length;
+  }
+
+  async syncPublicPresets() {
+    const list = await fetchPublicPresetList(loadSyncConfig());
+    if (Array.isArray(list)) {
+      this.publicPresets = list;
+      await saveMeta('cachedPublicPresets', list);
+      this._renderPresetMenu();
+      return list.length;
+    }
+    return this.publicPresets.length;
   }
 
   async _ensurePublicSoundDecoded(sampleId, publicFile) {
@@ -996,6 +1049,34 @@ class QuickDrumApp {
     }
   }
 
+  async _resolveSampleWavBytes(sampleId, builtinId = null) {
+    if (sampleId) {
+      const blobRec = await loadSampleBlob(sampleId);
+      if (blobRec && blobRec.arrayBuffer) {
+        if (blobRec.mimeType === 'audio/wav') {
+          return blobRec.arrayBuffer;
+        }
+        const decoded =
+          this.customBuffers.get(sampleId) ||
+          (await this.engine.decodeAudioData(blobRec.arrayBuffer));
+        const wavBlob = encodeAudioBufferToWavBlob(decoded);
+        return await wavBlob.arrayBuffer();
+      }
+      if (this.customBuffers.has(sampleId)) {
+        const wavBlob = encodeAudioBufferToWavBlob(this.customBuffers.get(sampleId));
+        return await wavBlob.arrayBuffer();
+      }
+    }
+    if (builtinId) {
+      const builtinBuf = this.engine.getBuiltinBuffer(builtinId);
+      if (builtinBuf) {
+        const wavBlob = encodeAudioBufferToWavBlob(builtinBuf);
+        return await wavBlob.arrayBuffer();
+      }
+    }
+    return null;
+  }
+
   async _publishPrivateLibraryEntry(entry) {
     const cfg = loadSyncConfig();
     if (!isSyncConnected(cfg)) {
@@ -1009,36 +1090,10 @@ class QuickDrumApp {
     }
 
     try {
-      // Resolve WAV bytes (from IndexedDB blob or encoded AudioBuffer fallback)
-      let arrayBuffer = null;
-      if (entry.sampleId) {
-        const blobRec = await loadSampleBlob(entry.sampleId);
-        if (blobRec && blobRec.arrayBuffer) {
-          // Re-encode to clean standard .wav if original wasn't WAV, or send WAV bytes directly
-          if (blobRec.mimeType === 'audio/wav') {
-            arrayBuffer = blobRec.arrayBuffer;
-          } else {
-            const decoded =
-              this.customBuffers.get(entry.sampleId) ||
-              (await this.engine.decodeAudioData(blobRec.arrayBuffer));
-            const wavBlob = encodeAudioBufferToWavBlob(decoded);
-            arrayBuffer = await wavBlob.arrayBuffer();
-          }
-        }
-      }
-
-      if (!arrayBuffer && entry.sampleId && this.customBuffers.has(entry.sampleId)) {
-        const wavBlob = encodeAudioBufferToWavBlob(this.customBuffers.get(entry.sampleId));
-        arrayBuffer = await wavBlob.arrayBuffer();
-      }
-
-      if (!arrayBuffer && entry.sourceType === 'builtin' && entry.builtinId) {
-        const builtinBuf = this.engine.getBuiltinBuffer(entry.builtinId);
-        if (builtinBuf) {
-          const wavBlob = encodeAudioBufferToWavBlob(builtinBuf);
-          arrayBuffer = await wavBlob.arrayBuffer();
-        }
-      }
+      const arrayBuffer = await this._resolveSampleWavBytes(
+        entry.sampleId,
+        entry.sourceType === 'builtin' ? entry.builtinId : null
+      );
 
       if (!arrayBuffer) {
         this._showStatus('ERROR');
@@ -1048,6 +1103,7 @@ class QuickDrumApp {
       const published = await publishSoundToGitHub({
         config: cfg,
         name: entry.name,
+        category: normalizeSoundCategory(entry.category, entry.name, entry.builtinId),
         color: entry.color || 'amber',
         choke: entry.choke || '',
         params: entry.params || null,
@@ -1081,7 +1137,7 @@ class QuickDrumApp {
           updatedPads = true;
         }
       }
-      if (updatedPads) this._persistWorkingKit();
+      if (updatedPads) this._persistWorkingKit(false);
 
       this._showStatus('PUBLISHED');
     } catch (_) {
@@ -1089,12 +1145,12 @@ class QuickDrumApp {
     }
   }
 
-  async _publishAudioBufferToGitHub(audioBuffer, name) {
+  async _publishAudioBufferToGitHub(audioBuffer, name, category = null) {
     const cfg = loadSyncConfig();
     if (!isSyncConnected(cfg)) {
       this.syncModal.open({
         onConnected: async () => {
-          await this._publishAudioBufferToGitHub(audioBuffer, name);
+          await this._publishAudioBufferToGitHub(audioBuffer, name, category);
         },
       });
       return false;
@@ -1106,6 +1162,7 @@ class QuickDrumApp {
       const published = await publishSoundToGitHub({
         config: cfg,
         name,
+        category: normalizeSoundCategory(category, name),
         color: 'amber',
         choke: '',
         arrayBuffer,
@@ -1124,6 +1181,69 @@ class QuickDrumApp {
       this._showStatus('ERROR');
       return false;
     }
+  }
+
+  /**
+   * Ensures every custom local sample used by a preset is uploaded to GitHub
+   * before publishing/updating a public preset so all pads play across every device.
+   */
+  async _preparePadsForPublicPreset(rawPads, config) {
+    const prepared = clonePads(rawPads);
+    const uploadedByLocalId = new Map();
+    let activePadsUpgraded = false;
+
+    for (let i = 0; i < prepared.length; i++) {
+      const p = prepared[i];
+      if (p.sourceType !== 'custom' || !p.sampleId) continue;
+
+      let pub = uploadedByLocalId.get(p.sampleId);
+      if (!pub) {
+        const arrayBuffer = await this._resolveSampleWavBytes(p.sampleId, null);
+        if (!arrayBuffer) continue;
+        const cleanName = (p.name || 'DRUM').trim().slice(0, 18) || 'DRUM';
+        pub = await publishSoundToGitHub({
+          config,
+          name: cleanName,
+          category: inferSoundCategory(cleanName),
+          color: p.color || 'amber',
+          choke: p.choke || '',
+          arrayBuffer,
+        });
+        uploadedByLocalId.set(p.sampleId, pub);
+
+        const decoded =
+          this.customBuffers.get(p.sampleId) || (await this.engine.decodeAudioData(arrayBuffer));
+        this.customBuffers.set(pub.id, decoded);
+        await saveSampleBlob(pub.id, `${pub.name}.wav`, arrayBuffer, 'audio/wav');
+        this.publicSoundLibrary = [
+          ...this.publicSoundLibrary.filter((s) => s.id !== pub.id),
+          pub,
+        ];
+        await saveMeta('cachedPublicSounds', this.publicSoundLibrary);
+      }
+
+      const oldLocalId = p.sampleId;
+      p.sourceType = 'public';
+      p.visibility = 'public';
+      p.sampleId = pub.id;
+      p.publicFile = pub.file;
+
+      // Upgrade matching active pads so working kit seamlessly shares the public ID
+      for (let j = 0; j < this.pads.length; j++) {
+        if (this.pads[j].sampleId === oldLocalId) {
+          this.pads[j].sourceType = 'public';
+          this.pads[j].visibility = 'public';
+          this.pads[j].sampleId = pub.id;
+          this.pads[j].publicFile = pub.file;
+          activePadsUpgraded = true;
+        }
+      }
+    }
+
+    if (activePadsUpgraded) {
+      this._renderPads();
+    }
+    return prepared;
   }
 
   // =========================================================================
@@ -1193,7 +1313,7 @@ class QuickDrumApp {
         }
         this._persistWorkingKit();
       },
-      onAddPadToLibrary: async (idx) => {
+      onAddPadToLibrary: async (idx, category = null) => {
         const pad = this.pads[idx];
         if (!pad || pad.sourceType === 'empty') return;
         const displayName = (pad.name || 'SOUND').trim().slice(0, 18);
@@ -1201,6 +1321,7 @@ class QuickDrumApp {
           id: `snd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           name: displayName,
           shortLabel: displayName.slice(0, 14).toUpperCase(),
+          category: normalizeSoundCategory(category, displayName, pad.builtinId),
           sourceType: pad.sourceType === 'builtin' ? 'builtin' : 'custom',
           visibility: 'private',
           origin: 'local',
@@ -1290,12 +1411,13 @@ class QuickDrumApp {
         downloadWavBlob(blob, `${slug}.wav`);
         this._showStatus('WAV');
       },
-      onSaveToLibrary: async (audioBuffer, name) => {
+      onSaveToLibrary: async (audioBuffer, name, category = null) => {
         const { sampleId } = await this._storeSynthesizedSample(audioBuffer, name);
         const entry = {
           id: `snd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           name: name.slice(0, 18),
           shortLabel: name.slice(0, 14).toUpperCase(),
+          category: normalizeSoundCategory(category, name),
           sourceType: 'custom',
           visibility: 'private',
           origin: 'local',
@@ -1309,8 +1431,8 @@ class QuickDrumApp {
         await saveMeta('soundLibrary', this.localSoundLibrary);
         this._showStatus('SAVED');
       },
-      onPublishPublic: async (audioBuffer, name) => {
-        await this._publishAudioBufferToGitHub(audioBuffer, name);
+      onPublishPublic: async (audioBuffer, name, category = null) => {
+        await this._publishAudioBufferToGitHub(audioBuffer, name, category);
       },
       onSaveToPad: async (padIndex, audioBuffer, name) => {
         const { sampleId } = await this._storeSynthesizedSample(audioBuffer, name);
@@ -1465,11 +1587,34 @@ class QuickDrumApp {
   }
 
   // =========================================================================
-  // Presets & Storage Hydration
+  // Presets & Storage Hydration (Genre Categories + GitHub Public/Private Sync)
   // =========================================================================
 
   async _hydrateFromStorage() {
-    this.userPresets = await listUserPresets();
+    const rawUserPresets = await listUserPresets();
+    this.userPresets = (rawUserPresets || []).map((p) => ({
+      ...p,
+      category: normalizePresetCategory(p.category),
+      visibility: 'private',
+      origin: 'local',
+      builtin: false,
+    }));
+
+    const cachedPublicPresets = await loadMeta('cachedPublicPresets');
+    if (Array.isArray(cachedPublicPresets)) {
+      this.publicPresets = cachedPublicPresets.map((p) => ({
+        ...p,
+        category: normalizePresetCategory(p.category),
+        visibility: 'public',
+        origin: 'github',
+        builtin: false,
+      }));
+    }
+
+    const hiddenPresetIds = await loadMeta('hiddenPublicPresetIds');
+    if (Array.isArray(hiddenPresetIds)) {
+      this.hiddenPublicPresetIds = new Set(hiddenPresetIds);
+    }
 
     const savedLibrary = await loadMeta('soundLibrary');
     if (Array.isArray(savedLibrary)) {
@@ -1505,13 +1650,14 @@ class QuickDrumApp {
       this._renderPads();
     }
 
+    this._setPresetDirty(false);
     this._renderPresetMenu();
     if (this.editor.isOpen) {
       this.editor.refresh();
     }
 
-    // Pull latest shared public sounds in background without blocking startup
-    this.syncPublicSounds().catch(() => {});
+    // Pull latest shared public sounds & presets in background without blocking startup
+    this.syncPublicLibrary().catch(() => {});
   }
 
   async _decodeCustomPadSamples(pads) {
@@ -1542,13 +1688,70 @@ class QuickDrumApp {
     }
   }
 
-  _persistWorkingKit() {
+  _setPresetDirty(dirty) {
+    this._presetDirty = Boolean(dirty);
+    if (this.presetDirtyDot) {
+      this.presetDirtyDot.classList.toggle('is-visible', this._presetDirty);
+    }
+    if (this.presetUpdateBtn) {
+      this.presetUpdateBtn.classList.toggle('is-dirty', this._presetDirty);
+    }
+  }
+
+  _persistWorkingKit(markDirty = true) {
+    if (markDirty) this._setPresetDirty(true);
     saveMeta('activePresetId', this.activePresetId);
     saveMeta('workingKit', { pads: this.pads, bpm: this.looper.bpm });
   }
 
   _getAllPresets() {
-    return [...this.builtinPresets, ...this.userPresets];
+    const seen = new Set();
+    const all = [];
+
+    for (const b of this.builtinPresets) {
+      if (!b || seen.has(b.id)) continue;
+      seen.add(b.id);
+      all.push({
+        ...b,
+        category: normalizePresetCategory(b.category),
+        visibility: 'public',
+        origin: 'builtin',
+        builtin: true,
+      });
+    }
+
+    for (const u of this.userPresets) {
+      if (!u || seen.has(u.id)) continue;
+      seen.add(u.id);
+      all.push({
+        ...u,
+        category: normalizePresetCategory(u.category),
+        visibility: 'private',
+        origin: 'local',
+        builtin: false,
+      });
+    }
+
+    for (const p of this.publicPresets) {
+      if (!p || seen.has(p.id) || this.hiddenPublicPresetIds.has(p.id)) continue;
+      seen.add(p.id);
+      all.push({
+        ...p,
+        category: normalizePresetCategory(p.category),
+        visibility: 'public',
+        origin: 'github',
+        builtin: false,
+      });
+    }
+
+    return all;
+  }
+
+  _clearPendingPresetDelete() {
+    this._pendingPublicPresetDelete = null;
+    if (this.presetConfirmBar) {
+      this.presetConfirmBar.classList.remove('is-visible');
+    }
   }
 
   _renderPresetMenu() {
@@ -1556,40 +1759,162 @@ class QuickDrumApp {
     const active = all.find((p) => p.id === this.activePresetId);
     this.presetLabel.textContent = active ? active.name : 'Basic Drums';
 
+    // Update-active-preset bar (shown for any editable Private or Public preset)
+    if (active && !active.builtin) {
+      this.presetUpdateRow.hidden = false;
+      if (document.activeElement !== this.presetUpdateCat) {
+        this.presetUpdateCat.value = normalizePresetCategory(active.category);
+      }
+      this.presetUpdateBtn.textContent = `Save "${active.name}"`;
+      this.presetUpdateBtn.disabled = this._presetBusy;
+      this.presetUpdateBtn.classList.toggle('is-dirty', this._presetDirty);
+    } else {
+      this.presetUpdateRow.hidden = true;
+    }
+
+    // Genre filter pills (All + categories present in the preset list)
+    const presentGenres = PRESET_CATEGORIES.filter((cat) => all.some((p) => p.category === cat));
+    if (
+      this._selectedPresetCategory !== 'All' &&
+      !presentGenres.includes(this._selectedPresetCategory)
+    ) {
+      this._selectedPresetCategory = 'All';
+    }
+
+    this.presetCatStrip.innerHTML = '';
+    for (const cat of ['All', ...presentGenres]) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `cat-chip${this._selectedPresetCategory === cat ? ' is-active' : ''}`;
+      chip.setAttribute('role', 'tab');
+      chip.setAttribute('aria-selected', String(this._selectedPresetCategory === cat));
+      chip.textContent = cat;
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._selectedPresetCategory = cat;
+        this._renderPresetMenu();
+      });
+      this.presetCatStrip.appendChild(chip);
+    }
+
+    // Grouped or filtered preset rows
     this.presetList.innerHTML = '';
-    for (const preset of all) {
-      const row = document.createElement('div');
-      row.className = `preset-item${preset.id === this.activePresetId ? ' is-active' : ''}`;
-      row.setAttribute('role', 'option');
-      row.setAttribute('aria-selected', String(preset.id === this.activePresetId));
+    const groups =
+      this._selectedPresetCategory === 'All'
+        ? presentGenres.map((cat) => ({
+            cat,
+            items: all.filter((p) => p.category === cat),
+          }))
+        : [
+            {
+              cat: this._selectedPresetCategory,
+              items: all.filter((p) => p.category === this._selectedPresetCategory),
+            },
+          ];
 
-      const nameSpan = document.createElement('span');
-      nameSpan.className = 'preset-item-name';
-      nameSpan.textContent = preset.name;
-      row.appendChild(nameSpan);
+    const showGroupHeaders = this._selectedPresetCategory === 'All';
 
-      row.addEventListener('click', () => this.loadPreset(preset.id));
+    for (const group of groups) {
+      if (!group.items.length) continue;
 
-      if (!preset.builtin) {
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'preset-item-delete';
-        delBtn.setAttribute('aria-label', `Delete ${preset.name}`);
-        delBtn.innerHTML = ICONS.close;
-        delBtn.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          await deleteUserPreset(preset.id);
-          this.userPresets = this.userPresets.filter((p) => p.id !== preset.id);
-          if (this.activePresetId === preset.id) {
-            this.activePresetId = 'basic-drums';
-          }
-          this._renderPresetMenu();
-        });
-        row.appendChild(delBtn);
+      if (showGroupHeaders) {
+        const head = document.createElement('div');
+        head.className = 'cat-group-label';
+        head.textContent = group.cat;
+        this.presetList.appendChild(head);
       }
 
-      this.presetList.appendChild(row);
+      for (const preset of group.items) {
+        const isActive = preset.id === this.activePresetId;
+        const isPublic = preset.visibility === 'public' || preset.origin === 'github' || preset.builtin;
+        const isPublishing = this._publishingPresetId === preset.id;
+
+        const row = document.createElement('div');
+        row.className = `preset-item${isActive ? ' is-active' : ''}`;
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', String(isActive));
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'preset-item-name';
+        nameSpan.textContent = preset.name;
+        row.appendChild(nameSpan);
+
+        const tagSpan = document.createElement('span');
+        tagSpan.className = `vis-tag ${isPublic ? 'is-public' : 'is-private'}`;
+        tagSpan.textContent = isPublic ? 'PUBLIC' : 'PRIVATE';
+        row.appendChild(tagSpan);
+
+        row.addEventListener('click', () => this.loadPreset(preset.id));
+
+        // 1-tap Publish action for private presets
+        if (!isPublic && !preset.builtin) {
+          const pubBtn = document.createElement('button');
+          pubBtn.type = 'button';
+          pubBtn.className = `sound-item-publish${isPublishing ? ' is-busy' : ''}`;
+          pubBtn.disabled = isPublishing || this._presetBusy;
+          pubBtn.setAttribute('aria-label', `Publish ${preset.name} publicly`);
+          pubBtn.title = 'Publish to shared library';
+          pubBtn.innerHTML = isPublishing ? ICONS.spinner : ICONS.cloudUpload;
+          pubBtn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (this._publishingPresetId || this._presetBusy) return;
+            await this._promotePrivatePresetToPublic(preset);
+          });
+          row.appendChild(pubBtn);
+        }
+
+        if (!preset.builtin) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'preset-item-delete';
+          delBtn.setAttribute('aria-label', `Delete ${preset.name}`);
+          delBtn.innerHTML = ICONS.close;
+          delBtn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (preset.origin === 'github' && isSyncConnected(loadSyncConfig())) {
+              this._pendingPublicPresetDelete = preset;
+              this.presetConfirmText.textContent = `Delete public "${preset.name}"?`;
+              this.presetConfirmBar.classList.add('is-visible');
+              return;
+            }
+            await this._deletePreset(preset);
+          });
+          row.appendChild(delBtn);
+        }
+
+        this.presetList.appendChild(row);
+      }
     }
+  }
+
+  async _deletePreset(preset) {
+    if (!preset || preset.builtin) return;
+    if (preset.origin === 'github') {
+      const cfg = loadSyncConfig();
+      if (isSyncConnected(cfg)) {
+        try {
+          await deletePublicPresetFromGitHub({ config: cfg, presetId: preset.id, name: preset.name });
+          this.publicPresets = this.publicPresets.filter((p) => p.id !== preset.id);
+          await saveMeta('cachedPublicPresets', this.publicPresets);
+          this._showStatus('REMOVED');
+        } catch (_) {
+          this._showStatus('ERROR');
+          return;
+        }
+      } else {
+        this.hiddenPublicPresetIds.add(preset.id);
+        await saveMeta('hiddenPublicPresetIds', Array.from(this.hiddenPublicPresetIds));
+      }
+    } else {
+      await deleteUserPreset(preset.id);
+      this.userPresets = this.userPresets.filter((p) => p.id !== preset.id);
+      this._showStatus('REMOVED');
+    }
+
+    if (this.activePresetId === preset.id) {
+      this.activePresetId = 'basic-drums';
+    }
+    this._renderPresetMenu();
   }
 
   async loadPreset(presetId) {
@@ -1604,9 +1929,10 @@ class QuickDrumApp {
       this.looper.setBpm(preset.bpm);
     }
 
+    this._setPresetDirty(false);
     this._renderPads();
     this._renderPresetMenu();
-    this._persistWorkingKit();
+    this._persistWorkingKit(false);
     this._closePresetPopover();
 
     if (this.editor.isOpen) {
@@ -1614,10 +1940,84 @@ class QuickDrumApp {
     }
   }
 
+  async updateActivePreset() {
+    if (this._presetBusy) return;
+    const active = this._getAllPresets().find((p) => p.id === this.activePresetId);
+    if (!active || active.builtin) return;
+
+    const category = normalizePresetCategory(this.presetUpdateCat.value);
+
+    // Updating a GitHub Public preset in place
+    if (active.origin === 'github') {
+      const cfg = loadSyncConfig();
+      if (!isSyncConnected(cfg)) {
+        this.syncModal.open({
+          onConnected: async () => {
+            await this.updateActivePreset();
+          },
+        });
+        return;
+      }
+
+      this._presetBusy = true;
+      this.presetUpdateBtn.disabled = true;
+      this.presetUpdateBtn.textContent = 'Saving...';
+      try {
+        const publicPads = await this._preparePadsForPublicPreset(this.pads, cfg);
+        const updated = await publishPresetToGitHub({
+          config: cfg,
+          id: active.id,
+          name: active.name,
+          category,
+          bpm: this.looper.bpm,
+          pads: publicPads,
+        });
+        this.publicPresets = this.publicPresets.map((p) => (p.id === updated.id ? updated : p));
+        await saveMeta('cachedPublicPresets', this.publicPresets);
+        this._setPresetDirty(false);
+        this._persistWorkingKit(false);
+        this._closePresetPopover();
+        this._showStatus('UPDATED');
+      } catch (_) {
+        this._showStatus('ERROR');
+      } finally {
+        this._presetBusy = false;
+        this._renderPresetMenu();
+      }
+      return;
+    }
+
+    // Updating a Private local preset in place
+    const updated = {
+      ...active,
+      id: active.id,
+      name: active.name,
+      category,
+      visibility: 'private',
+      origin: 'local',
+      builtin: false,
+      bpm: this.looper.bpm,
+      pads: clonePads(this.pads),
+      updatedAt: Date.now(),
+    };
+
+    await saveUserPreset(updated);
+    this.userPresets = this.userPresets.map((p) => (p.id === updated.id ? updated : p));
+    this._setPresetDirty(false);
+    this._renderPresetMenu();
+    this._persistWorkingKit(false);
+    this._closePresetPopover();
+    this._showStatus('SAVED');
+  }
+
   async saveCurrentAsPreset() {
     const rawName = this.presetSaveInput.value.trim();
-    if (!rawName) return;
+    if (!rawName) {
+      this.presetSaveInput.focus();
+      return;
+    }
 
+    const category = normalizePresetCategory(this.presetSaveCat.value);
     const existing = this.userPresets.find(
       (p) => p.name.toLowerCase() === rawName.toLowerCase()
     );
@@ -1625,10 +2025,14 @@ class QuickDrumApp {
     const preset = {
       id,
       name: rawName.slice(0, 22),
+      category,
+      visibility: 'private',
+      origin: 'local',
       builtin: false,
       bpm: this.looper.bpm,
       pads: clonePads(this.pads),
       createdAt: existing ? existing.createdAt : Date.now(),
+      updatedAt: Date.now(),
     };
 
     await saveUserPreset(preset);
@@ -1640,19 +2044,128 @@ class QuickDrumApp {
 
     this.activePresetId = id;
     this.presetSaveInput.value = '';
+    this._setPresetDirty(false);
     this._renderPresetMenu();
-    this._persistWorkingKit();
+    this._persistWorkingKit(false);
     this._closePresetPopover();
     this._showStatus('SAVED');
+  }
+
+  async publishCurrentAsPreset() {
+    if (this._presetBusy) return;
+    const rawName = this.presetSaveInput.value.trim();
+    if (!rawName) {
+      this.presetSaveInput.focus();
+      return;
+    }
+
+    const cfg = loadSyncConfig();
+    if (!isSyncConnected(cfg)) {
+      this.syncModal.open({
+        onConnected: async () => {
+          await this.publishCurrentAsPreset();
+        },
+      });
+      return;
+    }
+
+    const category = normalizePresetCategory(this.presetSaveCat.value);
+    const existingPub = this.publicPresets.find(
+      (p) => p.name.toLowerCase() === rawName.toLowerCase()
+    );
+
+    this._presetBusy = true;
+    this.presetPublishBtn.disabled = true;
+    this.presetPublishBtn.textContent = 'Publishing...';
+    try {
+      const publicPads = await this._preparePadsForPublicPreset(this.pads, cfg);
+      const published = await publishPresetToGitHub({
+        config: cfg,
+        id: existingPub ? existingPub.id : null,
+        name: rawName.slice(0, 22),
+        category,
+        bpm: this.looper.bpm,
+        pads: publicPads,
+      });
+
+      this.publicPresets = [
+        ...this.publicPresets.filter((p) => p.id !== published.id),
+        published,
+      ];
+      await saveMeta('cachedPublicPresets', this.publicPresets);
+
+      this.activePresetId = published.id;
+      this.presetSaveInput.value = '';
+      this._setPresetDirty(false);
+      this._persistWorkingKit(false);
+      this._closePresetPopover();
+      this._showStatus('PUBLISHED');
+    } catch (_) {
+      this._showStatus('ERROR');
+    } finally {
+      this._presetBusy = false;
+      this.presetPublishBtn.disabled = false;
+      this.presetPublishBtn.textContent = 'Publish Public';
+      this._renderPresetMenu();
+    }
+  }
+
+  async _promotePrivatePresetToPublic(preset) {
+    const cfg = loadSyncConfig();
+    if (!isSyncConnected(cfg)) {
+      this.syncModal.open({
+        onConnected: async () => {
+          await this._promotePrivatePresetToPublic(preset);
+        },
+      });
+      return;
+    }
+
+    this._publishingPresetId = preset.id;
+    this._renderPresetMenu();
+    try {
+      const publicPads = await this._preparePadsForPublicPreset(preset.pads, cfg);
+      const published = await publishPresetToGitHub({
+        config: cfg,
+        name: preset.name,
+        category: normalizePresetCategory(preset.category),
+        bpm: preset.bpm || 116,
+        pads: publicPads,
+      });
+
+      await deleteUserPreset(preset.id);
+      this.userPresets = this.userPresets.filter((p) => p.id !== preset.id);
+      this.publicPresets = [
+        ...this.publicPresets.filter((p) => p.id !== published.id),
+        published,
+      ];
+      await saveMeta('cachedPublicPresets', this.publicPresets);
+
+      if (this.activePresetId === preset.id) {
+        this.activePresetId = published.id;
+        this._persistWorkingKit(false);
+      }
+      this._showStatus('PUBLISHED');
+    } catch (_) {
+      this._showStatus('ERROR');
+    } finally {
+      this._publishingPresetId = null;
+      this._renderPresetMenu();
+    }
   }
 
   _togglePresetPopover() {
     const open = !this.presetPopover.classList.contains('is-open');
     this.presetPopover.classList.toggle('is-open', open);
     this.presetTrigger.setAttribute('aria-expanded', String(open));
+    if (open) {
+      this._clearPendingPresetDelete();
+      this._renderPresetMenu();
+    }
   }
 
   _closePresetPopover() {
+    this._clearPendingPresetDelete();
     this.presetPopover.classList.remove('is-open');
     this.presetTrigger.setAttribute('aria-expanded', 'false');
   }
@@ -1754,7 +2267,27 @@ class QuickDrumApp {
       }
     });
 
+    this.presetConfirmCancel.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._clearPendingPresetDelete();
+    });
+
+    this.presetConfirmOk.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!this._pendingPublicPresetDelete) return;
+      const target = this._pendingPublicPresetDelete;
+      this.presetConfirmOk.disabled = true;
+      try {
+        await this._deletePreset(target);
+      } finally {
+        this.presetConfirmOk.disabled = false;
+        this._clearPendingPresetDelete();
+      }
+    });
+
+    this.presetUpdateBtn.addEventListener('click', () => this.updateActivePreset());
     this.presetSaveBtn.addEventListener('click', () => this.saveCurrentAsPreset());
+    this.presetPublishBtn.addEventListener('click', () => this.publishCurrentAsPreset());
     this.presetSaveInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();

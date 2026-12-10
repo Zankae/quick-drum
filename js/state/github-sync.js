@@ -7,6 +7,8 @@
  * via the GitHub REST API using a user-supplied scoped Personal Access Token stored locally.
  */
 
+import { clonePads, normalizePresetCategory, normalizeSoundCategory } from './presets.js';
+
 const SYNC_CONFIG_KEY = 'quick-drum-github-sync';
 const MAX_PUBLIC_BYTES = 5 * 1024 * 1024; // 5 MB safety limit per drum one-shot
 
@@ -192,6 +194,7 @@ function normalizePublicEntries(list) {
       id: item.id,
       name: item.name || 'Sound',
       shortLabel: (item.shortLabel || item.name || 'SOUND').slice(0, 14).toUpperCase(),
+      category: normalizeSoundCategory(item.category, item.name),
       sourceType: 'public',
       visibility: 'public',
       origin: 'github',
@@ -282,7 +285,15 @@ async function putGitHubFile({ config, path, base64Content, message, sha = null 
 /**
  * Publishes a drum sample (.wav ArrayBuffer + metadata) into the shared GitHub repository.
  */
-export async function publishSoundToGitHub({ config, name, color = 'amber', choke = '', params = null, arrayBuffer }) {
+export async function publishSoundToGitHub({
+  config,
+  name,
+  category = null,
+  color = 'amber',
+  choke = '',
+  params = null,
+  arrayBuffer,
+}) {
   if (!isSyncConnected(config)) {
     throw new Error('GitHub sync not connected');
   }
@@ -294,6 +305,7 @@ export async function publishSoundToGitHub({ config, name, color = 'amber', chok
   }
 
   const cleanName = String(name || 'SOUND').trim().slice(0, 18) || 'SOUND';
+  const cleanCat = normalizeSoundCategory(category, cleanName);
   const id = `pub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const filePath = `sounds/${id}-${slugify(cleanName)}.wav`;
 
@@ -309,6 +321,7 @@ export async function publishSoundToGitHub({ config, name, color = 'amber', chok
     id,
     name: cleanName,
     shortLabel: cleanName.slice(0, 14).toUpperCase(),
+    category: cleanCat,
     file: filePath,
     color: color || 'amber',
     choke: choke || '',
@@ -403,6 +416,174 @@ export async function deletePublicSoundFromGitHub({ config, entry }) {
       }
     } catch (_) {
       // Manifest already cleaned up; ignore non-critical file deletion error
+    }
+  }
+}
+
+// =========================================================================
+// Shared GitHub Public Presets (`presets/manifest.json`)
+// =========================================================================
+
+async function fetchPresetsManifestViaGitHubApi(config) {
+  const { owner, name } = parseRepo(config.repo);
+  const branch = encodeURIComponent(config.branch || 'main');
+  const url = `https://api.github.com/repos/${owner}/${name}/contents/presets/manifest.json?ref=${branch}`;
+
+  const res = await fetch(url, {
+    headers: apiHeaders(config.token),
+    cache: 'no-store',
+  });
+
+  if (res.status === 404) {
+    return { sha: null, manifest: { version: 1, presets: [] } };
+  }
+  if (!res.ok) {
+    throw new Error(`Presets manifest read failed (${res.status})`);
+  }
+
+  const payload = await res.json();
+  const decoded = base64ToUtf8(payload.content);
+  const manifest = JSON.parse(decoded);
+  if (!Array.isArray(manifest.presets)) manifest.presets = [];
+  return { sha: payload.sha, manifest };
+}
+
+function normalizePublicPresets(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((item) => item && item.id && Array.isArray(item.pads) && item.pads.length === 9)
+    .map((item) => ({
+      id: item.id,
+      name: String(item.name || 'Preset').slice(0, 22),
+      category: normalizePresetCategory(item.category),
+      visibility: 'public',
+      origin: 'github',
+      builtin: false,
+      bpm: Number(item.bpm) || 116,
+      pads: clonePads(item.pads),
+      publishedAt: item.publishedAt || 0,
+      updatedAt: item.updatedAt || item.publishedAt || 0,
+    }));
+}
+
+/**
+ * Fetches the live shared public presets manifest from GitHub API (when connected)
+ * or static GitHub Pages (`./presets/manifest.json`).
+ */
+export async function fetchPublicPresetList(config = loadSyncConfig()) {
+  if (isSyncConnected(config)) {
+    try {
+      const { manifest } = await fetchPresetsManifestViaGitHubApi(config);
+      return normalizePublicPresets(manifest.presets);
+    } catch (_) {
+      // Fall back to static Pages manifest
+    }
+  }
+
+  const res = await fetch(`./presets/manifest.json?v=${Date.now()}`, {
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    return null;
+  }
+  const manifest = await res.json();
+  return normalizePublicPresets(manifest?.presets || []);
+}
+
+/**
+ * Publishes a new public preset or updates an existing public preset (when `id` is supplied)
+ * inside `presets/manifest.json` on GitHub.
+ */
+export async function publishPresetToGitHub({
+  config,
+  id = null,
+  name,
+  category = 'Essential',
+  bpm = 116,
+  pads,
+}) {
+  if (!isSyncConnected(config)) {
+    throw new Error('GitHub sync not connected');
+  }
+  if (!Array.isArray(pads) || pads.length !== 9) {
+    throw new Error('Invalid preset pad data');
+  }
+
+  const cleanName = String(name || 'Preset').trim().slice(0, 22) || 'Preset';
+  const cleanCat = normalizePresetCategory(category);
+  const presetId = id || `pub_kit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const now = Date.now();
+
+  const entry = {
+    id: presetId,
+    name: cleanName,
+    category: cleanCat,
+    bpm: Number(bpm) || 116,
+    pads: clonePads(pads),
+    publishedAt: now,
+    updatedAt: now,
+  };
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { sha, manifest } = await fetchPresetsManifestViaGitHubApi(config);
+    const existing = manifest.presets.find((p) => p.id === presetId);
+    if (existing && existing.publishedAt) {
+      entry.publishedAt = existing.publishedAt;
+    }
+
+    const nextPresets = existing
+      ? manifest.presets.map((p) => (p.id === presetId ? entry : p))
+      : [...manifest.presets, entry];
+
+    const updatedManifest = { version: 1, presets: nextPresets };
+    const actionLabel = existing ? 'Update' : 'Publish';
+
+    try {
+      await putGitHubFile({
+        config,
+        path: 'presets/manifest.json',
+        base64Content: utf8ToBase64(`${JSON.stringify(updatedManifest, null, 2)}\n`),
+        message: `${actionLabel} shared preset: ${cleanName}`,
+        sha,
+      });
+      break;
+    } catch (err) {
+      if (err.status === 409 && attempt === 0) continue;
+      throw err;
+    }
+  }
+
+  return normalizePublicPresets([entry])[0];
+}
+
+/**
+ * Deletes a shared public preset from `presets/manifest.json` on GitHub.
+ */
+export async function deletePublicPresetFromGitHub({ config, presetId, name = '' }) {
+  if (!isSyncConnected(config)) {
+    throw new Error('GitHub sync not connected');
+  }
+  if (!presetId) return;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { sha, manifest } = await fetchPresetsManifestViaGitHubApi(config);
+    if (!sha) break;
+    const nextPresets = manifest.presets.filter((p) => p.id !== presetId);
+    if (nextPresets.length === manifest.presets.length) break;
+
+    const updatedManifest = { version: 1, presets: nextPresets };
+    try {
+      await putGitHubFile({
+        config,
+        path: 'presets/manifest.json',
+        base64Content: utf8ToBase64(`${JSON.stringify(updatedManifest, null, 2)}\n`),
+        message: `Remove shared preset: ${name || presetId}`,
+        sha,
+      });
+      break;
+    } catch (err) {
+      if (err.status === 409 && attempt === 0) continue;
+      throw err;
     }
   }
 }

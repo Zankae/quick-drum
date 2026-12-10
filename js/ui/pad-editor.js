@@ -6,7 +6,13 @@
  */
 
 import { computeEnvelopeParams, evaluateEnvelopeAt } from '../audio/engine.js';
-import { PAD_COLORS, PAD_DISPLAY_NUMBERS } from '../state/presets.js';
+import {
+  inferSoundCategory,
+  normalizeSoundCategory,
+  PAD_COLORS,
+  PAD_DISPLAY_NUMBERS,
+  SOUND_CATEGORIES,
+} from '../state/presets.js';
 import { ICONS } from './icons.js';
 
 const KNOB_SPECS = [
@@ -195,6 +201,7 @@ export class PadEditor {
     this._peaksCache = new WeakMap();
     this._pendingPublicDelete = null;
     this._publishingId = null;
+    this._selectedSoundCategory = 'All';
 
     this._buildDOM();
     this._bindEvents();
@@ -235,6 +242,7 @@ export class PadEditor {
               </button>
 
               <div class="sound-popover" id="editor-sound-popover" role="listbox" aria-label="Saved Sounds">
+                <div class="cat-strip" id="editor-sound-cats" role="tablist" aria-label="Sound Categories"></div>
                 <div class="sound-list" id="editor-sound-list"></div>
                 <div class="sound-confirm-bar" id="editor-sound-confirm">
                   <span class="sound-confirm-text" id="editor-sound-confirm-text"></span>
@@ -244,13 +252,16 @@ export class PadEditor {
                   </div>
                 </div>
                 <div class="preset-divider"></div>
-                <div class="sound-popover-actions">
+                <div class="sound-save-cat-row">
+                  <select class="cat-select" id="editor-sound-cat-select" aria-label="Sound Category">
+                    ${SOUND_CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join('')}
+                  </select>
                   <button type="button" class="sound-action-btn is-save" id="editor-save-sound-btn">
                     ${ICONS.plus}
                     <span>Save Private</span>
                   </button>
                   <button type="button" class="sound-action-btn is-clear" id="editor-clear-pad-btn">
-                    Clear Pad
+                    Clear
                   </button>
                 </div>
               </div>
@@ -317,11 +328,13 @@ export class PadEditor {
     this.soundTrigger = this.backdropEl.querySelector('#editor-sound-trigger');
     this.soundLabel = this.backdropEl.querySelector('#editor-sound-label');
     this.soundPopover = this.backdropEl.querySelector('#editor-sound-popover');
+    this.soundCatsEl = this.backdropEl.querySelector('#editor-sound-cats');
     this.soundList = this.backdropEl.querySelector('#editor-sound-list');
     this.soundConfirmBar = this.backdropEl.querySelector('#editor-sound-confirm');
     this.soundConfirmText = this.backdropEl.querySelector('#editor-sound-confirm-text');
     this.soundConfirmCancel = this.backdropEl.querySelector('#editor-sound-confirm-cancel');
     this.soundConfirmOk = this.backdropEl.querySelector('#editor-sound-confirm-ok');
+    this.soundCatSelect = this.backdropEl.querySelector('#editor-sound-cat-select');
     this.saveSoundBtn = this.backdropEl.querySelector('#editor-save-sound-btn');
     this.clearPadBtn = this.backdropEl.querySelector('#editor-clear-pad-btn');
 
@@ -484,12 +497,18 @@ export class PadEditor {
       const open = !this.soundPopover.classList.contains('is-open');
       this.soundPopover.classList.toggle('is-open', open);
       this.soundTrigger.setAttribute('aria-expanded', String(open));
-      if (open) this._renderSoundMenu();
+      if (open) {
+        const pad = this.padIndex !== null ? this.getPad(this.padIndex) : null;
+        if (pad && pad.sourceType !== 'empty') {
+          this.soundCatSelect.value = inferSoundCategory(pad.name, pad.builtinId);
+        }
+        this._renderSoundMenu();
+      }
     });
 
     this.saveSoundBtn.addEventListener('click', async () => {
       if (this.padIndex === null) return;
-      await this.onAddPadToLibrary(this.padIndex);
+      await this.onAddPadToLibrary(this.padIndex, this.soundCatSelect.value);
       this._renderSoundMenu();
     });
 
@@ -659,10 +678,36 @@ export class PadEditor {
   _renderSoundMenu() {
     if (this.padIndex === null) return;
     const pad = this.getPad(this.padIndex);
-    const library = this.getSoundLibrary();
+    const library = this.getSoundLibrary().map((entry) => ({
+      ...entry,
+      category: normalizeSoundCategory(entry.category, entry.name, entry.builtinId),
+    }));
 
     const matched = library.find((e) => this._isEntryMatchingPad(e, pad));
     this.soundLabel.textContent = matched ? matched.name : 'Sounds';
+
+    // Category filter pills (All + categories that contain sounds)
+    const presentCats = SOUND_CATEGORIES.filter((cat) => library.some((e) => e.category === cat));
+    if (this._selectedSoundCategory !== 'All' && !presentCats.includes(this._selectedSoundCategory)) {
+      this._selectedSoundCategory = 'All';
+    }
+
+    this.soundCatsEl.innerHTML = '';
+    const filterCats = ['All', ...presentCats];
+    for (const cat of filterCats) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `cat-chip${this._selectedSoundCategory === cat ? ' is-active' : ''}`;
+      chip.setAttribute('role', 'tab');
+      chip.setAttribute('aria-selected', String(this._selectedSoundCategory === cat));
+      chip.textContent = cat;
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._selectedSoundCategory = cat;
+        this._renderSoundMenu();
+      });
+      this.soundCatsEl.appendChild(chip);
+    }
 
     this.soundList.innerHTML = '';
 
@@ -677,76 +722,105 @@ export class PadEditor {
       });
       this.soundList.appendChild(restoreBtn);
     } else {
-      for (const entry of library) {
-        const isActive = this._isEntryMatchingPad(entry, pad);
-        const isPublic = entry.visibility === 'public' || entry.sourceType === 'builtin' || entry.sourceType === 'public';
-        const isPublishing = this._publishingId === entry.id;
+      const groups =
+        this._selectedSoundCategory === 'All'
+          ? presentCats.map((cat) => ({
+              cat,
+              items: library.filter((e) => e.category === cat),
+            }))
+          : [
+              {
+                cat: this._selectedSoundCategory,
+                items: library.filter((e) => e.category === this._selectedSoundCategory),
+              },
+            ];
 
-        const row = document.createElement('div');
-        row.className = `sound-item${isActive ? ' is-active' : ''}`;
-        row.setAttribute('role', 'option');
-        row.setAttribute('aria-selected', String(isActive));
+      const showGroupHeaders = this._selectedSoundCategory === 'All';
 
-        const nameSpan = document.createElement('span');
-        nameSpan.className = 'sound-item-name';
-        nameSpan.textContent = entry.name;
-        row.appendChild(nameSpan);
+      for (const group of groups) {
+        if (!group.items.length) continue;
 
-        const tagSpan = document.createElement('span');
-        tagSpan.className = `vis-tag ${isPublic ? 'is-public' : 'is-private'}`;
-        tagSpan.textContent = isPublic ? 'PUBLIC' : 'PRIVATE';
-        row.appendChild(tagSpan);
-
-        row.addEventListener('click', async () => {
-          if (this.padIndex === null) return;
-          await this.onSelectLibrarySound(this.padIndex, entry);
-          this._closeSoundPopover();
-          this.refresh();
-        });
-
-        // 1-tap Publish action for private sounds
-        if (!isPublic) {
-          const pubBtn = document.createElement('button');
-          pubBtn.type = 'button';
-          pubBtn.className = `sound-item-publish${isPublishing ? ' is-busy' : ''}`;
-          pubBtn.disabled = isPublishing;
-          pubBtn.setAttribute('aria-label', `Publish ${entry.name} publicly`);
-          pubBtn.title = 'Publish to shared library';
-          pubBtn.innerHTML = isPublishing ? ICONS.spinner : ICONS.cloudUpload;
-          pubBtn.addEventListener('click', async (e) => {
-            e.stopPropagation();
-            if (this._publishingId) return;
-            this._publishingId = entry.id;
-            this._renderSoundMenu();
-            try {
-              await this.onPublishLibrarySound(entry);
-            } finally {
-              this._publishingId = null;
-              this.refresh();
-            }
-          });
-          row.appendChild(pubBtn);
+        if (showGroupHeaders) {
+          const head = document.createElement('div');
+          head.className = 'cat-group-label';
+          head.textContent = group.cat;
+          this.soundList.appendChild(head);
         }
 
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'sound-item-delete';
-        delBtn.setAttribute('aria-label', `Remove ${entry.name}`);
-        delBtn.innerHTML = ICONS.close;
-        delBtn.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          if (entry.origin === 'github' && this.isSyncConnected()) {
-            this._pendingPublicDelete = entry;
-            this.soundConfirmText.textContent = `Delete public "${entry.name}"?`;
-            this.soundConfirmBar.classList.add('is-visible');
-            return;
-          }
-          await this.onRemoveLibrarySound(entry);
-          this._renderSoundMenu();
-        });
-        row.appendChild(delBtn);
+        for (const entry of group.items) {
+          const isActive = this._isEntryMatchingPad(entry, pad);
+          const isPublic =
+            entry.visibility === 'public' ||
+            entry.sourceType === 'builtin' ||
+            entry.sourceType === 'public';
+          const isPublishing = this._publishingId === entry.id;
 
-        this.soundList.appendChild(row);
+          const row = document.createElement('div');
+          row.className = `sound-item${isActive ? ' is-active' : ''}`;
+          row.setAttribute('role', 'option');
+          row.setAttribute('aria-selected', String(isActive));
+
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'sound-item-name';
+          nameSpan.textContent = entry.name;
+          row.appendChild(nameSpan);
+
+          const tagSpan = document.createElement('span');
+          tagSpan.className = `vis-tag ${isPublic ? 'is-public' : 'is-private'}`;
+          tagSpan.textContent = isPublic ? 'PUBLIC' : 'PRIVATE';
+          row.appendChild(tagSpan);
+
+          row.addEventListener('click', async () => {
+            if (this.padIndex === null) return;
+            await this.onSelectLibrarySound(this.padIndex, entry);
+            this._closeSoundPopover();
+            this.refresh();
+          });
+
+          // 1-tap Publish action for private sounds
+          if (!isPublic) {
+            const pubBtn = document.createElement('button');
+            pubBtn.type = 'button';
+            pubBtn.className = `sound-item-publish${isPublishing ? ' is-busy' : ''}`;
+            pubBtn.disabled = isPublishing;
+            pubBtn.setAttribute('aria-label', `Publish ${entry.name} publicly`);
+            pubBtn.title = 'Publish to shared library';
+            pubBtn.innerHTML = isPublishing ? ICONS.spinner : ICONS.cloudUpload;
+            pubBtn.addEventListener('click', async (e) => {
+              e.stopPropagation();
+              if (this._publishingId) return;
+              this._publishingId = entry.id;
+              this._renderSoundMenu();
+              try {
+                await this.onPublishLibrarySound(entry);
+              } finally {
+                this._publishingId = null;
+                this.refresh();
+              }
+            });
+            row.appendChild(pubBtn);
+          }
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'sound-item-delete';
+          delBtn.setAttribute('aria-label', `Remove ${entry.name}`);
+          delBtn.innerHTML = ICONS.close;
+          delBtn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (entry.origin === 'github' && this.isSyncConnected()) {
+              this._pendingPublicDelete = entry;
+              this.soundConfirmText.textContent = `Delete public "${entry.name}"?`;
+              this.soundConfirmBar.classList.add('is-visible');
+              return;
+            }
+            await this.onRemoveLibrarySound(entry);
+            this._renderSoundMenu();
+          });
+          row.appendChild(delBtn);
+
+          this.soundList.appendChild(row);
+        }
       }
     }
 
@@ -760,6 +834,7 @@ export class PadEditor {
       );
 
     this.saveSoundBtn.disabled = !padHasSound || alreadySavedExact;
+    this.soundCatSelect.disabled = !padHasSound || alreadySavedExact;
     this.clearPadBtn.disabled = !padHasSound;
   }
 

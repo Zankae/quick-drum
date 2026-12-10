@@ -124,8 +124,12 @@ export class SyncModal {
       this._setBusy(true);
       this._setFeedback('');
       try {
-        const count = await this.onSyncNow();
-        this._setFeedback(`Synced · ${count} shared`, 'ok');
+        const res = await this.onSyncNow();
+        if (res && typeof res === 'object') {
+          this._setFeedback(`Synced · ${res.sounds} sounds, ${res.presets} presets`, 'ok');
+        } else {
+          this._setFeedback(`Synced · ${res} shared`, 'ok');
+        }
       } catch (err) {
         this._setFeedback(err.message || 'Sync failed', 'err');
       } finally {

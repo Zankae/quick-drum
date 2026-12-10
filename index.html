@@ -68,24 +68,45 @@
           aria-haspopup="listbox"
           aria-expanded="false"
         >
-          <span id="preset-label">Basic Drums</span>
+          <span class="preset-trigger-title">
+            <span id="preset-label">Basic Drums</span>
+            <span class="preset-dirty-dot" id="preset-dirty-dot" aria-hidden="true"></span>
+          </span>
           <span class="preset-chevron" aria-hidden="true"></span>
         </button>
 
         <div class="preset-popover" id="preset-popover" role="listbox" aria-label="Presets">
+          <div class="cat-strip" id="preset-cat-strip" role="tablist" aria-label="Preset Genres"></div>
           <div class="preset-list" id="preset-list"></div>
+          <div class="sound-confirm-bar" id="preset-confirm-bar">
+            <span class="sound-confirm-text" id="preset-confirm-text"></span>
+            <div class="sound-confirm-btns">
+              <button type="button" class="sound-confirm-btn" id="preset-confirm-cancel">No</button>
+              <button type="button" class="sound-confirm-btn is-danger" id="preset-confirm-ok">Delete</button>
+            </div>
+          </div>
+          <div class="preset-update-row" id="preset-update-row" hidden>
+            <select class="cat-select" id="preset-update-cat" aria-label="Active Preset Genre"></select>
+            <button type="button" id="preset-update-btn" class="preset-update-btn">Save Changes</button>
+          </div>
           <div class="preset-divider"></div>
-          <div class="preset-save-row">
-            <input
-              type="text"
-              id="preset-save-input"
-              class="preset-save-input"
-              maxlength="22"
-              placeholder="Preset name"
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <button type="button" id="preset-save-btn" class="preset-save-btn">Save</button>
+          <div class="preset-save-box">
+            <div class="preset-save-row">
+              <input
+                type="text"
+                id="preset-save-input"
+                class="preset-save-input"
+                maxlength="22"
+                placeholder="Preset name"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <select class="cat-select" id="preset-save-cat" aria-label="Preset Genre"></select>
+            </div>
+            <div class="preset-save-actions">
+              <button type="button" id="preset-save-btn" class="preset-save-btn">Save Private</button>
+              <button type="button" id="preset-publish-btn" class="preset-save-btn is-public">Publish Public</button>
+            </div>
           </div>
         </div>
       </div>
