@@ -4159,7 +4159,8 @@ input:focus-visible {
   align-items: center;
   gap: 6px;
   margin-top: 6px;
-  padding: 2px;
+  padding: 6px 2px 2px;
+  border-top: 1px solid var(--hairline);
 }
 
 .preset-update-row[hidden] {

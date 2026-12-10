@@ -1641,6 +1641,7 @@ class QuickDrumApp {
 
     const savedPresetId = await loadMeta('activePresetId');
     const workingKit = await loadMeta('workingKit');
+    const savedDirty = await loadMeta('workingKitDirty');
 
     if (workingKit && Array.isArray(workingKit.pads) && workingKit.pads.length === 9) {
       this.pads = clonePads(workingKit.pads);
@@ -1650,7 +1651,7 @@ class QuickDrumApp {
       this._renderPads();
     }
 
-    this._setPresetDirty(false);
+    this._setPresetDirty(Boolean(savedDirty));
     this._renderPresetMenu();
     if (this.editor.isOpen) {
       this.editor.refresh();
@@ -1689,7 +1690,7 @@ class QuickDrumApp {
   }
 
   _setPresetDirty(dirty) {
-    this._presetDirty = Boolean(dirty);
+    this._presetDirty = Boolean(dirty) && this.activePresetId !== 'init';
     if (this.presetDirtyDot) {
       this.presetDirtyDot.classList.toggle('is-visible', this._presetDirty);
     }
@@ -1702,15 +1703,50 @@ class QuickDrumApp {
     if (markDirty) this._setPresetDirty(true);
     saveMeta('activePresetId', this.activePresetId);
     saveMeta('workingKit', { pads: this.pads, bpm: this.looper.bpm });
+    saveMeta('workingKitDirty', this._presetDirty);
   }
 
   _getAllPresets() {
     const seen = new Set();
     const all = [];
+    const userById = new Map(this.userPresets.filter(Boolean).map((u) => [u.id, u]));
+    const publicById = new Map(
+      this.publicPresets
+        .filter((p) => p && !this.hiddenPublicPresetIds.has(p.id))
+        .map((p) => [p.id, p])
+    );
 
     for (const b of this.builtinPresets) {
       if (!b || seen.has(b.id)) continue;
       seen.add(b.id);
+
+      // Keep Init permanently blank; allow non-Init built-ins (e.g. Basic Drums) to be overridden cleanly
+      if (b.id !== 'init' && userById.has(b.id)) {
+        const u = userById.get(b.id);
+        all.push({
+          ...u,
+          category: normalizePresetCategory(u.category),
+          visibility: 'private',
+          origin: 'local',
+          builtin: false,
+          overridesBuiltin: true,
+        });
+        continue;
+      }
+
+      if (b.id !== 'init' && publicById.has(b.id)) {
+        const p = publicById.get(b.id);
+        all.push({
+          ...p,
+          category: normalizePresetCategory(p.category),
+          visibility: 'public',
+          origin: 'github',
+          builtin: false,
+          overridesBuiltin: true,
+        });
+        continue;
+      }
+
       all.push({
         ...b,
         category: normalizePresetCategory(b.category),
@@ -1759,8 +1795,8 @@ class QuickDrumApp {
     const active = all.find((p) => p.id === this.activePresetId);
     this.presetLabel.textContent = active ? active.name : 'Basic Drums';
 
-    // Update-active-preset bar (shown for any editable Private or Public preset)
-    if (active && !active.builtin) {
+    // Update-active-preset bar (shown for Basic Drums and every Private or Public preset; hidden only on Init)
+    if (active && active.id !== 'init') {
       this.presetUpdateRow.hidden = false;
       if (document.activeElement !== this.presetUpdateCat) {
         this.presetUpdateCat.value = normalizePresetCategory(active.category);
@@ -1867,13 +1903,21 @@ class QuickDrumApp {
           const delBtn = document.createElement('button');
           delBtn.type = 'button';
           delBtn.className = 'preset-item-delete';
-          delBtn.setAttribute('aria-label', `Delete ${preset.name}`);
+          delBtn.setAttribute(
+            'aria-label',
+            preset.overridesBuiltin ? `Reset ${preset.name}` : `Delete ${preset.name}`
+          );
+          if (preset.overridesBuiltin) {
+            delBtn.title = 'Reset to default';
+          }
           delBtn.innerHTML = ICONS.close;
           delBtn.addEventListener('click', async (e) => {
             e.stopPropagation();
             if (preset.origin === 'github' && isSyncConnected(loadSyncConfig())) {
               this._pendingPublicPresetDelete = preset;
-              this.presetConfirmText.textContent = `Delete public "${preset.name}"?`;
+              this.presetConfirmText.textContent = preset.overridesBuiltin
+                ? `Reset public "${preset.name}"?`
+                : `Delete public "${preset.name}"?`;
               this.presetConfirmBar.classList.add('is-visible');
               return;
             }
@@ -1889,6 +1933,8 @@ class QuickDrumApp {
 
   async _deletePreset(preset) {
     if (!preset || preset.builtin) return;
+    const isBuiltinOverride = Boolean(preset.overridesBuiltin);
+
     if (preset.origin === 'github') {
       const cfg = loadSyncConfig();
       if (isSyncConnected(cfg)) {
@@ -1896,7 +1942,7 @@ class QuickDrumApp {
           await deletePublicPresetFromGitHub({ config: cfg, presetId: preset.id, name: preset.name });
           this.publicPresets = this.publicPresets.filter((p) => p.id !== preset.id);
           await saveMeta('cachedPublicPresets', this.publicPresets);
-          this._showStatus('REMOVED');
+          this._showStatus(isBuiltinOverride ? 'RESET' : 'REMOVED');
         } catch (_) {
           this._showStatus('ERROR');
           return;
@@ -1908,11 +1954,17 @@ class QuickDrumApp {
     } else {
       await deleteUserPreset(preset.id);
       this.userPresets = this.userPresets.filter((p) => p.id !== preset.id);
-      this._showStatus('REMOVED');
+      this._showStatus(isBuiltinOverride ? 'RESET' : 'REMOVED');
+    }
+
+    if (isBuiltinOverride && this.activePresetId === preset.id) {
+      await this.loadPreset(preset.id);
+      return;
     }
 
     if (this.activePresetId === preset.id) {
       this.activePresetId = 'basic-drums';
+      saveMeta('activePresetId', this.activePresetId);
     }
     this._renderPresetMenu();
   }
@@ -1943,7 +1995,7 @@ class QuickDrumApp {
   async updateActivePreset() {
     if (this._presetBusy) return;
     const active = this._getAllPresets().find((p) => p.id === this.activePresetId);
-    if (!active || active.builtin) return;
+    if (!active || active.id === 'init') return;
 
     const category = normalizePresetCategory(this.presetUpdateCat.value);
 
@@ -1987,7 +2039,7 @@ class QuickDrumApp {
       return;
     }
 
-    // Updating a Private local preset in place
+    // Updating a Private local preset (or saving a local override for Basic Drums) in place
     const updated = {
       ...active,
       id: active.id,
@@ -1998,11 +2050,15 @@ class QuickDrumApp {
       builtin: false,
       bpm: this.looper.bpm,
       pads: clonePads(this.pads),
+      createdAt: active.createdAt || Date.now(),
       updatedAt: Date.now(),
     };
 
     await saveUserPreset(updated);
-    this.userPresets = this.userPresets.map((p) => (p.id === updated.id ? updated : p));
+    const existsInUser = this.userPresets.some((p) => p.id === updated.id);
+    this.userPresets = existsInUser
+      ? this.userPresets.map((p) => (p.id === updated.id ? updated : p))
+      : [...this.userPresets, updated];
     this._setPresetDirty(false);
     this._renderPresetMenu();
     this._persistWorkingKit(false);
@@ -2021,7 +2077,8 @@ class QuickDrumApp {
     const existing = this.userPresets.find(
       (p) => p.name.toLowerCase() === rawName.toLowerCase()
     );
-    const id = existing ? existing.id : `user_${Date.now()}`;
+    const isBasicDrumsName = rawName.toLowerCase() === 'basic drums';
+    const id = existing ? existing.id : isBasicDrumsName ? 'basic-drums' : `user_${Date.now()}`;
     const preset = {
       id,
       name: rawName.slice(0, 22),
@@ -2073,6 +2130,7 @@ class QuickDrumApp {
     const existingPub = this.publicPresets.find(
       (p) => p.name.toLowerCase() === rawName.toLowerCase()
     );
+    const isBasicDrumsName = rawName.toLowerCase() === 'basic drums';
 
     this._presetBusy = true;
     this.presetPublishBtn.disabled = true;
@@ -2081,7 +2139,7 @@ class QuickDrumApp {
       const publicPads = await this._preparePadsForPublicPreset(this.pads, cfg);
       const published = await publishPresetToGitHub({
         config: cfg,
-        id: existingPub ? existingPub.id : null,
+        id: existingPub ? existingPub.id : isBasicDrumsName ? 'basic-drums' : null,
         name: rawName.slice(0, 22),
         category,
         bpm: this.looper.bpm,
@@ -2127,6 +2185,7 @@ class QuickDrumApp {
       const publicPads = await this._preparePadsForPublicPreset(preset.pads, cfg);
       const published = await publishPresetToGitHub({
         config: cfg,
+        id: preset.id === 'basic-drums' ? 'basic-drums' : null,
         name: preset.name,
         category: normalizePresetCategory(preset.category),
         bpm: preset.bpm || 116,
@@ -2285,6 +2344,12 @@ class QuickDrumApp {
       }
     });
 
+    this.presetUpdateCat.addEventListener('change', () => {
+      const active = this._getAllPresets().find((p) => p.id === this.activePresetId);
+      if (active && active.id !== 'init' && this.presetUpdateCat.value !== active.category) {
+        this._setPresetDirty(true);
+      }
+    });
     this.presetUpdateBtn.addEventListener('click', () => this.updateActivePreset());
     this.presetSaveBtn.addEventListener('click', () => this.saveCurrentAsPreset());
     this.presetPublishBtn.addEventListener('click', () => this.publishCurrentAsPreset());
