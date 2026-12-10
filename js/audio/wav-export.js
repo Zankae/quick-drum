@@ -95,7 +95,7 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = 
 
   const masterInput = offline.createGain();
   masterInput.gain.value = 0.92;
-  attachOfflineMasterFx(offline, masterInput, limiter, fxState, loopData.bpm || 116);
+  attachOfflineMasterFx(offline, masterInput, limiter, fxState);
   limiter.connect(offline.destination);
 
   const reverbInput = offline.createGain();

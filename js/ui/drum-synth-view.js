@@ -708,6 +708,10 @@ export class DrumSynthView {
     if (visible) {
       this.rerenderPreview();
       window.requestAnimationFrame(() => this.drawWaveform());
+    } else if (this._playheadRafId) {
+      window.cancelAnimationFrame(this._playheadRafId);
+      this._playheadRafId = null;
+      this._playheadProgress = null;
     }
   }
 
@@ -721,8 +725,6 @@ export class DrumSynthView {
 
   rerenderPreview() {
     if (!this.engine.ctx) {
-      // Render lazily using a lightweight OfflineAudioContext-less check or ensureContext
-      // Only create AudioContext if already unlocked or user is actively viewing Synth
       this.engine.ensureContext();
     }
     this.renderedBuffer = renderSynthPatch(this.engine.ctx, this.patch);
@@ -752,6 +754,32 @@ export class DrumSynthView {
     src.onended = () => {
       if (this._previewSource === src) this._previewSource = null;
     };
+
+    // Brief live playhead sweep across the waveform while the preview plays
+    if (this._playheadRafId) {
+      window.cancelAnimationFrame(this._playheadRafId);
+      this._playheadRafId = null;
+    }
+    const startMs = performance.now();
+    const durMs = Math.max(80, buf.duration * 1000);
+    const animateSweep = (now) => {
+      if (!this._isVisible) {
+        this._playheadProgress = null;
+        this._playheadRafId = null;
+        return;
+      }
+      const p = (now - startMs) / durMs;
+      if (p >= 1) {
+        this._playheadProgress = null;
+        this._playheadRafId = null;
+        this.drawWaveform();
+        return;
+      }
+      this._playheadProgress = p;
+      this.drawWaveform();
+      this._playheadRafId = window.requestAnimationFrame(animateSweep);
+    };
+    this._playheadRafId = window.requestAnimationFrame(animateSweep);
 
     this.playBtn.classList.add('is-hit');
     window.setTimeout(() => this.playBtn.classList.remove('is-hit'), 130);
@@ -842,6 +870,7 @@ export class DrumSynthView {
     const midY = h / 2;
     const maxAmp = h * 0.42;
 
+    ctx.fillStyle = waveCol;
     for (let b = 0; b < buckets; b++) {
       const start = Math.floor((b / buckets) * len);
       const end = Math.min(len, Math.max(start + 1, Math.floor(((b + 1) / buckets) * len)));
@@ -851,8 +880,18 @@ export class DrumSynthView {
         if (a > peak) peak = a;
       }
       const amp = Math.max(1, peak * maxAmp);
-      ctx.fillStyle = b < buckets * 0.08 ? accentCol : waveCol;
       ctx.fillRect(b * barW + 0.4, midY - amp, Math.max(1.1, barW - 0.9), amp * 2);
+    }
+
+    // Transient live playhead indicator only while auditioning
+    if (this._playheadProgress !== null && this._playheadProgress !== undefined) {
+      const px = this._playheadProgress * w;
+      ctx.strokeStyle = accentCol;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(px, 2);
+      ctx.lineTo(px, h - 2);
+      ctx.stroke();
     }
 
     ctx.restore();

@@ -190,6 +190,7 @@ class QuickDrumApp {
     if (this.timeline) this.timeline.draw();
     if (this.editor && this.editor.isOpen) this.editor.drawWaveform();
     if (this.synthView && this.activeView === 'synth') this.synthView.drawWaveform();
+    if (this.fxView && this.activeView === 'fx') this.fxView.redrawMeter();
   }
 
   setView(view) {
@@ -231,6 +232,7 @@ class QuickDrumApp {
     }
 
     this.synthView.setVisible(isSynth);
+    if (this.fxView) this.fxView.setVisible(isFx);
   }
 
   // =========================================================================
@@ -1331,6 +1333,7 @@ class QuickDrumApp {
     this.fxView = new MasterFxView({
       containerEl: this.fxViewEl,
       initialState: this.masterFxState,
+      getCompressorReduction: () => this.engine.getCompressorReduction(),
       onChange: (nextState) => {
         this.engine.unlock();
         this.masterFxState = cloneMasterFx(nextState);
@@ -1695,6 +1698,27 @@ class QuickDrumApp {
   // =========================================================================
 
   _bindGlobalEvents() {
+    // Prevent iPadOS / iOS Safari double-tap-and-hold magnifier loupe, text selection & pinch zoom
+    this.padStageEl.addEventListener(
+      'touchstart',
+      (e) => {
+        e.preventDefault();
+      },
+      { passive: false }
+    );
+    this.padStageEl.addEventListener('dblclick', (e) => e.preventDefault());
+
+    document.addEventListener('selectstart', (e) => {
+      const tag = e.target?.tagName;
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+        e.preventDefault();
+      }
+    });
+
+    const blockSafariGesture = (e) => e.preventDefault();
+    document.addEventListener('gesturestart', blockSafariGesture, { passive: false });
+    document.addEventListener('gesturechange', blockSafariGesture, { passive: false });
+
     // View navigation (Pads <-> Drum Synth <-> Master FX)
     this.navPadsBtn.addEventListener('click', () => this.setView('pads'));
     this.navSynthBtn.addEventListener('click', () => {

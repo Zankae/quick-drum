@@ -1,89 +1,117 @@
 /**
- * Quick Drum — 6-Stage Master FX Bus Rack
+ * Quick Drum — 4-Stage Studio Master FX Bus Rack
  *
- * Signal Chain:
- *   Input -> [1. 2-Band EQ] -> [2. Tape (Reel-to-Reel / Cassette)]
- *         -> [3. Punch Bus Comp] -> [4. Resonant Filter + LFO]
- *         -> [5. Space Reverb] -> [6. Tempo-Synced Stereo Dub Delay] -> Output
+ * Signal Chain (Audible & Visual Order):
+ *   Input -> [1. 4-Band EQ + HPF/LPF]
+ *         -> [2. Bus Compressor]       (pure serial insert, zero parallel lookahead comb delay)
+ *         -> [3. Tape (Reel / Cass)]   (after Compressor: magnetic saturation, wow/flutter, hiss, age)
+ *         -> [4. Hi-Fi Reverb]         (full-air stereo IR, 0.12s–4.0s decay, dedicated wet HPF & DAMP)
+ *         -> Output
  *
- * Shared cleanly by both real-time Web Audio playback (AudioEngine)
+ * Shared identically by real-time Web Audio playback (AudioEngine)
  * and OfflineAudioContext .wav Loop Export.
  */
-
-import { createReverbImpulse } from './synth-drums.js';
-
-export const DELAY_DIVISIONS = [
-  { label: '1/16', mult: 0.25 },
-  { label: '1/8', mult: 0.5 },
-  { label: '1/8D', mult: 0.75 },
-  { label: '1/4', mult: 1.0 },
-  { label: '3/8', mult: 1.5 },
-  { label: '1/2', mult: 2.0 },
-];
 
 export function createDefaultMasterFx() {
   return {
     eq: {
       enabled: false,
-      lowGain: 0,      // -12 .. +12 dB
-      lowFreq: 100,    // 45 .. 400 Hz
-      highGain: 0,     // -12 .. +12 dB
-      highFreq: 6000,  // 1500 .. 12000 Hz
-    },
-    tape: {
-      enabled: false,
-      mode: 'reel',    // 'reel' | 'cassette'
-      drive: 0.35,     // 0 .. 1 (magnetic saturation + head bump)
-      wow: 0.28,       // 0 .. 1 (wow & flutter pitch/time wobble)
-      hiss: 0.18,      // 0 .. 1 (analog tape noise floor)
-      age: 0.25,       // 0 .. 1 (oxide wear / HF roll-off)
+      hpf: 20,          // 20 .. 800 Hz (20 = OFF)
+      lpf: 20000,       // 1500 .. 20000 Hz (20000 = OFF)
+      lowGain: 0,       // -15 .. +15 dB
+      lowFreq: 90,      // 30 .. 600 Hz
+      lowMidGain: 0,    // -15 .. +15 dB
+      lowMidFreq: 450,  // 150 .. 2500 Hz
+      highMidGain: 0,   // -15 .. +15 dB
+      highMidFreq: 2500,// 800 .. 8000 Hz
+      highGain: 0,      // -15 .. +15 dB
+      highFreq: 6500,   // 1200 .. 16000 Hz
     },
     comp: {
       enabled: false,
-      threshold: -16,  // -36 .. 0 dB
-      ratio: 4,        // 1.5 .. 12
-      release: 0.14,   // 0.03 .. 0.5 s
-      mix: 0.7,        // 0 .. 1 (parallel NY drum bus compression)
+      threshold: -20,   // -48 .. 0 dB
+      ratio: 4.0,       // 1.5 .. 20
+      attack: 0.008,    // 0.0005 .. 0.10 s
+      release: 0.12,    // 0.02 .. 0.60 s
+      makeup: 3.0,      // 0 .. +18 dB
     },
-    filter: {
+    tape: {
       enabled: false,
-      cutoff: 0,       // -1 (LP) .. 0 (open) .. +1 (HP)
-      resonance: 0.25, // 0 .. 1
-      lfoDepth: 0,     // 0 .. 1
-      lfoRate: 1.2,    // 0.2 .. 8 Hz
+      mode: 'reel',     // 'reel' | 'cassette'
+      drive: 0.35,      // 0 .. 1 (magnetic saturation + head bump)
+      wow: 0.28,        // 0 .. 1 (wow & flutter pitch/time wobble)
+      hiss: 0.18,       // 0 .. 1 (analog tape noise floor)
+      age: 0.25,        // 0 .. 1 (oxide wear / HF roll-off)
     },
     reverb: {
       enabled: false,
-      mix: 0.28,       // 0 .. 1
-      size: 0.45,      // 0 .. 1 (selects room/plate/hall IR duration)
-      damp: 5200,      // 1200 .. 14000 Hz
-      preDelay: 0.018, // 0 .. 0.08 s
-    },
-    delay: {
-      enabled: false,
-      mix: 0.28,       // 0 .. 1
-      division: 2,     // index into DELAY_DIVISIONS (2 = 1/8D)
-      feedback: 0.42,  // 0 .. 0.85
-      tone: 3000,      // 600 .. 10000 Hz
+      mix: 0.28,        // 0 .. 1
+      decay: 0.75,      // 0.12 .. 4.0 s
+      hpf: 160,         // 20 .. 1200 Hz
+      damp: 14000,      // 1500 .. 20000 Hz
+      preDelay: 0.012,  // 0 .. 0.10 s
     },
   };
+}
+
+function clamp(v, min, max, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
 }
 
 export function cloneMasterFx(src) {
   const def = createDefaultMasterFx();
   if (!src || typeof src !== 'object') return def;
+
+  const eq = src.eq || {};
+  const comp = src.comp || {};
+  const tape = src.tape || {};
+  const rev = src.reverb || {};
+
   return {
-    eq: { ...def.eq, ...(src.eq || {}) },
-    tape: { ...def.tape, ...(src.tape || {}) },
-    comp: { ...def.comp, ...(src.comp || {}) },
-    filter: { ...def.filter, ...(src.filter || {}) },
-    reverb: { ...def.reverb, ...(src.reverb || {}) },
-    delay: { ...def.delay, ...(src.delay || {}) },
+    eq: {
+      enabled: Boolean(eq.enabled),
+      hpf: clamp(eq.hpf, 20, 800, def.eq.hpf),
+      lpf: clamp(eq.lpf, 1500, 20000, def.eq.lpf),
+      lowGain: clamp(eq.lowGain, -15, 15, def.eq.lowGain),
+      lowFreq: clamp(eq.lowFreq, 30, 600, def.eq.lowFreq),
+      lowMidGain: clamp(eq.lowMidGain, -15, 15, def.eq.lowMidGain),
+      lowMidFreq: clamp(eq.lowMidFreq, 150, 2500, def.eq.lowMidFreq),
+      highMidGain: clamp(eq.highMidGain, -15, 15, def.eq.highMidGain),
+      highMidFreq: clamp(eq.highMidFreq, 800, 8000, def.eq.highMidFreq),
+      highGain: clamp(eq.highGain, -15, 15, def.eq.highGain),
+      highFreq: clamp(eq.highFreq, 1200, 16000, def.eq.highFreq),
+    },
+    comp: {
+      enabled: Boolean(comp.enabled),
+      threshold: clamp(comp.threshold, -48, 0, def.comp.threshold),
+      ratio: clamp(comp.ratio, 1.5, 20, def.comp.ratio),
+      attack: clamp(comp.attack, 0.0005, 0.1, def.comp.attack),
+      release: clamp(comp.release, 0.02, 0.6, def.comp.release),
+      makeup: clamp(comp.makeup, 0, 18, def.comp.makeup),
+    },
+    tape: {
+      enabled: Boolean(tape.enabled),
+      mode: tape.mode === 'cassette' ? 'cassette' : 'reel',
+      drive: clamp(tape.drive, 0, 1, def.tape.drive),
+      wow: clamp(tape.wow, 0, 1, def.tape.wow),
+      hiss: clamp(tape.hiss, 0, 1, def.tape.hiss),
+      age: clamp(tape.age, 0, 1, def.tape.age),
+    },
+    reverb: {
+      enabled: Boolean(rev.enabled),
+      mix: clamp(rev.mix, 0, 1, def.reverb.mix),
+      decay: clamp(rev.decay, 0.12, 4.0, def.reverb.decay),
+      hpf: clamp(rev.hpf, 20, 1200, def.reverb.hpf),
+      damp: clamp(rev.damp, 1500, 20000, def.reverb.damp),
+      preDelay: clamp(rev.preDelay, 0, 0.1, def.reverb.preDelay),
+    },
   };
 }
 
 // =========================================================================
-// Shared Tape DSP Helpers (Magnetic Hysteresis Saturation & Stereo Hiss)
+// Shared Tape & Hi-Fi Reverb DSP Helpers
 // =========================================================================
 
 const tapeCurveCache = new Map();
@@ -104,11 +132,9 @@ function getTapeSaturationCurve(mode, drive) {
 
   for (let i = 0; i < n; i++) {
     const x = (i * 2) / (n - 1) - 1;
-    // Asymmetric magnetic flux curve + subtle cubic knee
     const driven = x * preGain + bias * (x * x);
     let y = Math.tanh(driven) / norm;
     if (isCass && drive > 0.25) {
-      // Subtle cassette magnetic compression knee
       y = Math.tanh(y * (1 + drive * 0.65)) / Math.tanh(1 + drive * 0.65);
     }
     curve[i] = y;
@@ -135,7 +161,6 @@ function createTapeHissBuffer(ctx, durationSec = 4.0) {
   const rngL = createRng(4242);
   const rngR = createRng(9191);
 
-  // Subtle pink-tilted noise + occasional gentle oxide micro-speckle
   let b0L = 0, b1L = 0, b2L = 0;
   let b0R = 0, b1R = 0, b2R = 0;
 
@@ -160,37 +185,131 @@ function createTapeHissBuffer(ctx, durationSec = 4.0) {
   return buf;
 }
 
-function getDelaySecForDivision(bpm, divisionIdx) {
-  const idx = Math.max(0, Math.min(DELAY_DIVISIONS.length - 1, Math.round(divisionIdx || 0)));
-  const mult = DELAY_DIVISIONS[idx].mult;
-  return Math.max(0.04, Math.min(1.8, (60 / Math.max(40, bpm || 116)) * mult));
+/**
+ * Generates a high-fidelity, full-bandwidth (20 Hz – 20 kHz) stereo reverb
+ * Impulse Response with specular early reflections, smooth diffusion bloom,
+ * full air shimmer, and natural frequency-dependent RT60 tail decay.
+ */
+function createHiFiReverbImpulse(ctx, decaySec = 0.75) {
+  const sr = ctx.sampleRate || 44100;
+  const rt60 = Math.max(0.12, Math.min(4.0, decaySec));
+  // Buffer slightly past RT60 so the tail settles cleanly to silence with zero truncation click
+  const totalDur = Math.max(0.16, rt60 * 1.25);
+  const len = Math.max(256, Math.floor(sr * totalDur));
+  const ir = ctx.createBuffer(2, len, sr);
+  const chL = ir.getChannelData(0);
+  const chR = ir.getChannelData(1);
+
+  const rngL = createRng(19873);
+  const rngR = createRng(64151);
+
+  // 1. Prime-spaced studio early reflections (crisp, wide, bright acoustic bloom)
+  const erTaps = [
+    { ms: 2.3, gL: 0.42, gR: 0.14 },
+    { ms: 4.1, gL: 0.16, gR: 0.40 },
+    { ms: 6.7, gL: 0.34, gR: -0.18 },
+    { ms: 9.8, gL: -0.15, gR: 0.33 },
+    { ms: 13.4, gL: 0.28, gR: 0.20 },
+    { ms: 17.9, gL: -0.22, gR: 0.26 },
+    { ms: 22.6, gL: 0.22, gR: -0.19 },
+    { ms: 28.3, gL: -0.17, gR: 0.21 },
+    { ms: 34.7, gL: 0.16, gR: 0.14 },
+  ];
+
+  // Scale early-reflection spacing gently for ultra-short tight drum decays
+  const erScale = Math.min(1, rt60 / 0.35);
+  for (const tap of erTaps) {
+    const idx = Math.floor((tap.ms * erScale * 0.001) * sr);
+    if (idx > 0 && idx < len - 3) {
+      // Short 3-sample bright impulse cluster per reflection (preserves full 20kHz air)
+      chL[idx] += tap.gL * 0.42;
+      chL[idx + 1] += tap.gL * 0.14;
+      chR[idx] += tap.gR * 0.42;
+      chR[idx + 1] += tap.gR * 0.14;
+    }
+  }
+
+  // 2. Dense, decorrelated full-bandwidth stereo late tail
+  // Exponential RT60 decay (-60 dB at t = rt60): exp(-6.907755 * t / rt60)
+  const lowDecayRate = 6.907755 / rt60;
+  // High air band decays slightly faster than lows on long tails (natural acoustic air absorption)
+  // while remaining wide-open and sparkling throughout the early & mid body!
+  const airDecayRate = 6.907755 / (rt60 * 0.78);
+  const bloomSec = Math.min(0.022, rt60 * 0.14);
+  const fadeOutSamples = Math.min(Math.floor(0.015 * sr), Math.floor(len * 0.12));
+
+  // Split white noise via gentle 1-pole crossover (~3.2 kHz) so lows and crisp air
+  // each evolve with natural independent envelopes while summing completely flat at t=0!
+  const xoverA = Math.exp((-2 * Math.PI * 3200) / sr);
+  let lpL = 0;
+  let lpR = 0;
+  // Subtle DC blocker (~24 Hz)
+  const dcA = Math.exp((-2 * Math.PI * 24) / sr);
+  let dcL = 0;
+  let dcR = 0;
+
+  // Normalize energy smoothly across short vs long decays so short decays stay present
+  // and long decays don't clip
+  const gainComp = 0.46 / Math.pow(Math.max(0.25, rt60), 0.22);
+
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+
+    // Gaussian-approximated dense noise (sum of 2 uniform draws = silkier, less grainy tail)
+    const nL = (rngL() + rngL()) * 0.5;
+    const nR = (rngR() + rngR()) * 0.5;
+
+    lpL = xoverA * lpL + (1 - xoverA) * nL;
+    lpR = xoverA * lpR + (1 - xoverA) * nR;
+    const hiL = nL - lpL;
+    const hiR = nR - lpR;
+
+    const bloom = t < bloomSec ? t / Math.max(0.0005, bloomSec) : 1;
+    const envLow = bloom * Math.exp(-t * lowDecayRate);
+    // Extra subtle air sheen (+18%) in the high band keeps hats & snare wires sparkling!
+    const envAir = bloom * Math.exp(-t * airDecayRate) * 1.18;
+
+    let sL = lpL * envLow + hiL * envAir;
+    let sR = lpR * envLow + hiR * envAir;
+
+    // Gentle DC high-pass
+    dcL = dcA * dcL + (1 - dcA) * sL;
+    dcR = dcA * dcR + (1 - dcA) * sR;
+    sL -= dcL;
+    sR -= dcR;
+
+    // Smooth zero-click tail end fade
+    let tailFade = 1;
+    if (i >= len - fadeOutSamples) {
+      tailFade = (len - 1 - i) / Math.max(1, fadeOutSamples);
+    }
+
+    chL[i] += sL * gainComp * tailFade;
+    chR[i] += sR * gainComp * tailFade;
+  }
+
+  return ir;
 }
 
-function getReverbBucket(size) {
-  // 4 clean IR duration presets so changing size doesn't thrash ConvolverNode allocations
-  if (size < 0.25) return 0; // Tight Room (0.55s)
-  if (size < 0.55) return 1; // Studio Plate (1.15s)
-  if (size < 0.82) return 2; // Warm Chamber (1.95s)
-  return 3;                  // Lush Hall (2.9s)
+function getReverbDecayStep(decaySec) {
+  const minL = Math.log(0.12);
+  const maxL = Math.log(4.0);
+  const clamped = Math.max(0.12, Math.min(4.0, decaySec || 0.75));
+  const norm = (Math.log(clamped) - minL) / (maxL - minL);
+  const step = Math.round(norm * 27);
+  const snappedSec = Math.exp(minL + (step / 27) * (maxL - minL));
+  return { step, snappedSec };
 }
-
-const REVERB_BUCKET_SPECS = [
-  { dur: 0.55, decay: 2.2 },
-  { dur: 1.15, decay: 2.5 },
-  { dur: 1.95, decay: 2.8 },
-  { dur: 2.9, decay: 3.1 },
-];
 
 // =========================================================================
 // Real-Time Master FX Rack (Web Audio Graph with Smooth Automation)
 // =========================================================================
 
 export class MasterFxRack {
-  constructor(ctx, bpm = 116) {
+  constructor(ctx) {
     this.ctx = ctx;
-    this.bpm = bpm;
     this.state = createDefaultMasterFx();
-    this._reverbBucket = -1;
+    this._reverbStep = -1;
     this._reverbIrCache = new Map();
 
     this.input = ctx.createGain();
@@ -204,29 +323,77 @@ export class MasterFxRack {
     const ctx = this.ctx;
 
     // -----------------------------------------------------------------------
-    // 1. 2-Band Shelving EQ
+    // 1. 4-Band Master EQ + HPF & LPF (Clean Bypass Switch)
     // -----------------------------------------------------------------------
+    this.eqBypass = ctx.createGain();
+    this.eqWet = ctx.createGain();
+    this.eqOut = ctx.createGain();
+
+    this.eqHpf = ctx.createBiquadFilter();
+    this.eqHpf.type = 'highpass';
+    this.eqHpf.Q.value = 0.707;
+
     this.eqLow = ctx.createBiquadFilter();
     this.eqLow.type = 'lowshelf';
+
+    this.eqLowMid = ctx.createBiquadFilter();
+    this.eqLowMid.type = 'peaking';
+    this.eqLowMid.Q.value = 1.0;
+
+    this.eqHighMid = ctx.createBiquadFilter();
+    this.eqHighMid.type = 'peaking';
+    this.eqHighMid.Q.value = 1.0;
+
     this.eqHigh = ctx.createBiquadFilter();
     this.eqHigh.type = 'highshelf';
 
-    this.input.connect(this.eqLow);
-    this.eqLow.connect(this.eqHigh);
+    this.eqLpf = ctx.createBiquadFilter();
+    this.eqLpf.type = 'lowpass';
+    this.eqLpf.Q.value = 0.707;
+
+    this.input.connect(this.eqBypass);
+    this.eqBypass.connect(this.eqOut);
+
+    this.input.connect(this.eqHpf);
+    this.eqHpf.connect(this.eqLow);
+    this.eqLow.connect(this.eqLowMid);
+    this.eqLowMid.connect(this.eqHighMid);
+    this.eqHighMid.connect(this.eqHigh);
+    this.eqHigh.connect(this.eqLpf);
+    this.eqLpf.connect(this.eqWet);
+    this.eqWet.connect(this.eqOut);
 
     // -----------------------------------------------------------------------
-    // 2. Tape Machine (Reel-to-Reel & Cassette)
+    // 2. Bus Compressor — BEFORE Tape! (100% Serial Insert: Zero Lookahead Comb Delay)
+    // -----------------------------------------------------------------------
+    this.compBypass = ctx.createGain();
+    this.compWet = ctx.createGain();
+    this.compMakeup = ctx.createGain();
+    this.compOut = ctx.createGain();
+
+    this.compNode = ctx.createDynamicsCompressor();
+    this.compNode.knee.value = 4.0;
+
+    this.eqOut.connect(this.compBypass);
+    this.compBypass.connect(this.compOut);
+
+    this.eqOut.connect(this.compNode);
+    this.compNode.connect(this.compMakeup);
+    this.compMakeup.connect(this.compWet);
+    this.compWet.connect(this.compOut);
+
+    // -----------------------------------------------------------------------
+    // 3. Tape Machine (Reel-to-Reel & Cassette) — AFTER Compressor!
     // -----------------------------------------------------------------------
     this.tapeIn = ctx.createGain();
     this.tapeDry = ctx.createGain();
     this.tapeWet = ctx.createGain();
     this.tapeOut = ctx.createGain();
 
-    this.eqHigh.connect(this.tapeIn);
+    this.compOut.connect(this.tapeIn);
     this.tapeIn.connect(this.tapeDry);
     this.tapeDry.connect(this.tapeOut);
 
-    // Input conditioning (head bump / cassette low cut) -> Saturation -> Oxide HF rolloff
     this.tapeHp = ctx.createBiquadFilter();
     this.tapeHp.type = 'highpass';
     this.tapeHp.Q.value = 0.7;
@@ -311,112 +478,38 @@ export class MasterFxRack {
     this.tapeWet.connect(this.tapeOut);
 
     // -----------------------------------------------------------------------
-    // 3. Punch Parallel Bus Compressor
-    // -----------------------------------------------------------------------
-    this.compDry = ctx.createGain();
-    this.compWet = ctx.createGain();
-    this.compMakeup = ctx.createGain();
-    this.compOut = ctx.createGain();
-
-    this.compNode = ctx.createDynamicsCompressor();
-    this.compNode.knee.value = 10;
-    this.compNode.attack.value = 0.008;
-
-    this.tapeOut.connect(this.compDry);
-    this.compDry.connect(this.compOut);
-    this.tapeOut.connect(this.compNode);
-    this.compNode.connect(this.compMakeup);
-    this.compMakeup.connect(this.compWet);
-    this.compWet.connect(this.compOut);
-
-    // -----------------------------------------------------------------------
-    // 4. Resonant Performance Filter + LFO
-    // -----------------------------------------------------------------------
-    this.filtDry = ctx.createGain();
-    this.filtWet = ctx.createGain();
-    this.filtOut = ctx.createGain();
-
-    this.filtNode = ctx.createBiquadFilter();
-    this.filtNode.type = 'lowpass';
-    this.filtNode.frequency.value = 18000;
-    this.filtNode.Q.value = 1;
-
-    this.filtLfo = ctx.createOscillator();
-    this.filtLfo.type = 'sine';
-    this.filtLfo.frequency.value = 1.2;
-    this.filtLfoGain = ctx.createGain();
-    this.filtLfoGain.gain.value = 0;
-    this.filtLfo.connect(this.filtLfoGain);
-    this.filtLfoGain.connect(this.filtNode.detune);
-    this.filtLfo.start();
-
-    this.compOut.connect(this.filtDry);
-    this.filtDry.connect(this.filtOut);
-    this.compOut.connect(this.filtNode);
-    this.filtNode.connect(this.filtWet);
-    this.filtWet.connect(this.filtOut);
-
-    // -----------------------------------------------------------------------
-    // 5. Space Master Reverb (Pre-Delay + Stereo Convolver + Damping)
+    // 4. Hi-Fi Master Reverb (Pre-Delay + Full-Air Stereo IR + HPF + DAMP + Air Shelf)
     // -----------------------------------------------------------------------
     this.revDry = ctx.createGain();
     this.revWet = ctx.createGain();
-    this.revOut = ctx.createGain();
 
     this.revPreDelay = ctx.createDelay(0.15);
     this.revConvolver = ctx.createConvolver();
+
+    this.revHpf = ctx.createBiquadFilter();
+    this.revHpf.type = 'highpass';
+    this.revHpf.Q.value = 0.707;
+
     this.revDamp = ctx.createBiquadFilter();
     this.revDamp.type = 'lowpass';
+    this.revDamp.Q.value = 0.6;
 
-    this.filtOut.connect(this.revDry);
-    this.revDry.connect(this.revOut);
-    this.filtOut.connect(this.revPreDelay);
+    // Gentle studio air presence shelf on the wet return so upper harmonics sparkle
+    this.revAir = ctx.createBiquadFilter();
+    this.revAir.type = 'highshelf';
+    this.revAir.frequency.value = 9000;
+    this.revAir.gain.value = 2.0;
+
+    this.tapeOut.connect(this.revDry);
+    this.revDry.connect(this.output);
+
+    this.tapeOut.connect(this.revPreDelay);
     this.revPreDelay.connect(this.revConvolver);
-    this.revConvolver.connect(this.revDamp);
-    this.revDamp.connect(this.revWet);
-    this.revWet.connect(this.revOut);
-
-    // -----------------------------------------------------------------------
-    // 6. Dub Tempo-Synced Stereo Ping-Pong Delay
-    // -----------------------------------------------------------------------
-    this.dlyDry = ctx.createGain();
-    this.dlyWet = ctx.createGain();
-
-    this.dlySplitter = ctx.createChannelSplitter(2);
-    this.dlyMerger = ctx.createChannelMerger(2);
-    this.dlySend = ctx.createGain();
-    this.dlyDelayL = ctx.createDelay(2.2);
-    this.dlyDelayR = ctx.createDelay(2.2);
-    this.dlyToneL = ctx.createBiquadFilter();
-    this.dlyToneL.type = 'lowpass';
-    this.dlyToneR = ctx.createBiquadFilter();
-    this.dlyToneR.type = 'lowpass';
-    this.dlyHp = ctx.createBiquadFilter();
-    this.dlyHp.type = 'highpass';
-    this.dlyHp.frequency.value = 210;
-    this.dlyFbL = ctx.createGain();
-    this.dlyFbR = ctx.createGain();
-
-    // Mono-summed ping-pong entry into Left -> bounces to Right -> feeds back to Left!
-    this.revOut.connect(this.dlyDry);
-    this.dlyDry.connect(this.output);
-
-    this.revOut.connect(this.dlySend);
-    this.dlySend.connect(this.dlyHp);
-    this.dlyHp.connect(this.dlyDelayL);
-
-    this.dlyDelayL.connect(this.dlyToneL);
-    this.dlyToneL.connect(this.dlyMerger, 0, 0);
-    this.dlyToneL.connect(this.dlyFbL);
-    this.dlyFbL.connect(this.dlyDelayR);
-
-    this.dlyDelayR.connect(this.dlyToneR);
-    this.dlyToneR.connect(this.dlyMerger, 0, 1);
-    this.dlyToneR.connect(this.dlyFbR);
-    this.dlyFbR.connect(this.dlyDelayL);
-
-    this.dlyMerger.connect(this.dlyWet);
-    this.dlyWet.connect(this.output);
+    this.revConvolver.connect(this.revHpf);
+    this.revHpf.connect(this.revDamp);
+    this.revDamp.connect(this.revAir);
+    this.revAir.connect(this.revWet);
+    this.revWet.connect(this.output);
   }
 
   _setParam(param, val, immediate = false) {
@@ -424,39 +517,62 @@ export class MasterFxRack {
     if (immediate) {
       param.setValueAtTime(val, now);
     } else {
-      param.setTargetAtTime(val, now, 0.018);
+      param.setTargetAtTime(val, now, 0.015);
     }
   }
 
-  _ensureReverbIr(size) {
-    const bucket = getReverbBucket(size);
-    if (bucket === this._reverbBucket) return;
-    this._reverbBucket = bucket;
-    if (!this._reverbIrCache.has(bucket)) {
-      const spec = REVERB_BUCKET_SPECS[bucket];
-      this._reverbIrCache.set(bucket, createReverbImpulse(this.ctx, spec.dur, spec.decay));
+  _ensureReverbIr(decaySec) {
+    const { step, snappedSec } = getReverbDecayStep(decaySec);
+    if (step === this._reverbStep) return;
+    this._reverbStep = step;
+    if (!this._reverbIrCache.has(step)) {
+      this._reverbIrCache.set(step, createHiFiReverbImpulse(this.ctx, snappedSec));
     }
-    this.revConvolver.buffer = this._reverbIrCache.get(bucket);
+    this.revConvolver.buffer = this._reverbIrCache.get(step);
   }
 
-  setBpm(bpm) {
-    this.bpm = bpm;
-    const dlySec = getDelaySecForDivision(bpm, this.state.delay.division);
-    this._setParam(this.dlyDelayL.delayTime, dlySec);
-    this._setParam(this.dlyDelayR.delayTime, dlySec);
+  /**
+   * Returns current compressor gain reduction in negative dB (0 when bypassed/idle).
+   */
+  getCompressorReduction() {
+    if (!this.state.comp.enabled || !this.compNode) return 0;
+    const raw = this.compNode.reduction;
+    const db = typeof raw === 'number' ? raw : raw?.value ?? 0;
+    return Number.isFinite(db) ? Math.min(0, db) : 0;
   }
 
   applyState(nextState, immediate = false) {
     this.state = cloneMasterFx(nextState);
-    const { eq, tape, comp, filter, reverb, delay } = this.state;
+    const { eq, comp, tape, reverb } = this.state;
+    const nyquistSafe = (this.ctx.sampleRate || 44100) * 0.48;
 
-    // 1. 2-Band EQ
+    // 1. 4-Band EQ + HPF/LPF
+    this._setParam(this.eqBypass.gain, eq.enabled ? 0 : 1, immediate);
+    this._setParam(this.eqWet.gain, eq.enabled ? 1 : 0, immediate);
+
+    const hpfFreq = eq.hpf <= 20.5 ? 10 : eq.hpf;
+    const lpfFreq = eq.lpf >= 19850 ? nyquistSafe : Math.min(eq.lpf, nyquistSafe);
+    this._setParam(this.eqHpf.frequency, hpfFreq, immediate);
     this._setParam(this.eqLow.frequency, eq.lowFreq, immediate);
     this._setParam(this.eqLow.gain, eq.enabled ? eq.lowGain : 0, immediate);
+    this._setParam(this.eqLowMid.frequency, eq.lowMidFreq, immediate);
+    this._setParam(this.eqLowMid.gain, eq.enabled ? eq.lowMidGain : 0, immediate);
+    this._setParam(this.eqHighMid.frequency, eq.highMidFreq, immediate);
+    this._setParam(this.eqHighMid.gain, eq.enabled ? eq.highMidGain : 0, immediate);
     this._setParam(this.eqHigh.frequency, eq.highFreq, immediate);
     this._setParam(this.eqHigh.gain, eq.enabled ? eq.highGain : 0, immediate);
+    this._setParam(this.eqLpf.frequency, lpfFreq, immediate);
 
-    // 2. Tape (Reel-to-Reel vs Cassette)
+    // 2. Bus Compressor (100% Serial — NEVER mixed with dry so 6ms lookahead never flams!)
+    this._setParam(this.compNode.threshold, comp.threshold, immediate);
+    this._setParam(this.compNode.ratio, comp.ratio, immediate);
+    this._setParam(this.compNode.attack, comp.attack, immediate);
+    this._setParam(this.compNode.release, comp.release, immediate);
+    this._setParam(this.compMakeup.gain, Math.pow(10, comp.makeup / 20), immediate);
+    this._setParam(this.compBypass.gain, comp.enabled ? 0 : 1, immediate);
+    this._setParam(this.compWet.gain, comp.enabled ? 1 : 0, immediate);
+
+    // 3. Tape Machine (Reel-to-Reel vs Cassette) — AFTER Compressor
     const isCass = tape.mode === 'cassette';
     this._setParam(this.tapeDry.gain, tape.enabled ? 0 : 1, immediate);
     this._setParam(this.tapeWet.gain, tape.enabled ? 1 : 0, immediate);
@@ -464,19 +580,20 @@ export class MasterFxRack {
     if (tape.enabled) {
       this.tapeShaper.curve = getTapeSaturationCurve(tape.mode, tape.drive);
 
-      // Reel: 28Hz sub protect + iconic 65Hz head bump; Cassette: 88Hz narrow cut + 1.25kHz lo-fi presence
       this._setParam(this.tapeHp.frequency, isCass ? 88 + tape.age * 70 : 28, immediate);
       this._setParam(this.tapeBump.frequency, isCass ? 115 : 64, immediate);
-      this._setParam(this.tapeBump.gain, isCass ? 1.5 + tape.drive * 2.0 : 1.2 + tape.drive * 3.0, immediate);
+      this._setParam(
+        this.tapeBump.gain,
+        isCass ? 1.5 + tape.drive * 2.0 : 1.2 + tape.drive * 3.0,
+        immediate
+      );
       this._setParam(this.tapeMid.gain, isCass ? 1.8 + tape.drive * 2.2 : -0.4, immediate);
 
-      // Oxide wear high-frequency rolloff
-      const maxLp = isCass ? 10500 : 18000;
+      const maxLp = isCass ? 10500 : 18500;
       const minLp = isCass ? 2600 : 5800;
-      const lpFreq = maxLp * Math.pow(minLp / maxLp, tape.age);
+      const lpFreq = Math.min(nyquistSafe, maxLp * Math.pow(minLp / maxLp, tape.age));
       this._setParam(this.tapeLp.frequency, lpFreq, immediate);
 
-      // Wow & Flutter modulation depth (seconds of delay modulation)
       this._setParam(this.wowOsc.frequency, isCass ? 0.85 : 0.52, immediate);
       this._setParam(this.flutterOsc.frequency, isCass ? 7.4 : 5.6, immediate);
       const wowDepth = tape.wow * (isCass ? 0.0044 : 0.0017);
@@ -484,12 +601,14 @@ export class MasterFxRack {
       this._setParam(this.wowGain.gain, wowDepth, immediate);
       this._setParam(this.flutterGain.gain, flutterDepth, immediate);
 
-      // Subtle cassette oxide amplitude flutter / dropout feel
-      this._setParam(this.dropDepth.gain, isCass ? tape.wow * 0.065 + tape.age * 0.03 : 0, immediate);
+      this._setParam(
+        this.dropDepth.gain,
+        isCass ? tape.wow * 0.065 + tape.age * 0.03 : 0,
+        immediate
+      );
 
-      // Analog Tape Hiss floor
       this._setParam(this.hissHp.frequency, isCass ? 1900 : 4200, immediate);
-      this._setParam(this.hissLp.frequency, isCass ? 8500 : 14500, immediate);
+      this._setParam(this.hissLp.frequency, isCass ? 8500 : 15000, immediate);
       const hissLevel = tape.hiss * (isCass ? 0.052 : 0.022);
       this._setParam(this.hissGain.gain, hissLevel, immediate);
     } else {
@@ -499,86 +618,34 @@ export class MasterFxRack {
       this._setParam(this.hissGain.gain, 0, immediate);
     }
 
-    // 3. Punch Parallel Bus Compressor
-    if (comp.enabled) {
-      this._setParam(this.compNode.threshold, comp.threshold, immediate);
-      this._setParam(this.compNode.ratio, comp.ratio, immediate);
-      this._setParam(this.compNode.release, comp.release, immediate);
-      // Musical auto makeup gain proportional to threshold depth
-      const makeupDb = Math.max(0, (-comp.threshold - 6) * 0.28);
-      const makeupLin = Math.pow(10, makeupDb / 20);
-      this._setParam(this.compMakeup.gain, makeupLin, immediate);
-      this._setParam(this.compDry.gain, 1 - comp.mix, immediate);
-      this._setParam(this.compWet.gain, comp.mix, immediate);
-    } else {
-      this._setParam(this.compDry.gain, 1, immediate);
-      this._setParam(this.compWet.gain, 0, immediate);
-    }
-
-    // 4. Resonant Filter + LFO
-    const filtActive = filter.enabled && (Math.abs(filter.cutoff) > 0.015 || filter.lfoDepth > 0.02);
-    if (filtActive) {
-      this._setParam(this.filtDry.gain, 0, immediate);
-      this._setParam(this.filtWet.gain, 1, immediate);
-      const isHp = filter.cutoff > 0.015;
-      this.filtNode.type = isHp ? 'highpass' : 'lowpass';
-      const freq = isHp
-        ? 35 * Math.pow(7500 / 35, Math.min(1, filter.cutoff))
-        : 120 * Math.pow(18000 / 120, Math.max(0, 1 + filter.cutoff));
-      this._setParam(this.filtNode.frequency, freq, immediate);
-      this._setParam(this.filtNode.Q, 0.75 + filter.resonance * 12.5, immediate);
-      this._setParam(this.filtLfo.frequency, filter.lfoRate, immediate);
-      this._setParam(this.filtLfoGain.gain, filter.lfoDepth * 1900, immediate);
-    } else {
-      this._setParam(this.filtDry.gain, 1, immediate);
-      this._setParam(this.filtWet.gain, 0, immediate);
-      this._setParam(this.filtLfoGain.gain, 0, immediate);
-    }
-
-    // 5. Space Master Reverb
-    this._ensureReverbIr(reverb.size);
-    if (reverb.enabled && reverb.mix > 0.005) {
+    // 4. Hi-Fi Master Reverb
+    this._ensureReverbIr(reverb.decay);
+    if (reverb.enabled && reverb.mix > 0.004) {
       this._setParam(this.revPreDelay.delayTime, reverb.preDelay, immediate);
-      this._setParam(this.revDamp.frequency, reverb.damp, immediate);
+      this._setParam(this.revHpf.frequency, reverb.hpf <= 20.5 ? 10 : reverb.hpf, immediate);
+      const dampFreq = reverb.damp >= 19850 ? nyquistSafe : Math.min(reverb.damp, nyquistSafe);
+      this._setParam(this.revDamp.frequency, dampFreq, immediate);
+      // Preserve sparkling top air when DAMP is open; dial shelf back as DAMP darkens
+      const airOpen = Math.max(0, Math.min(1, (reverb.damp - 4500) / 11000));
+      this._setParam(this.revAir.gain, airOpen * 2.4, immediate);
       this._setParam(this.revDry.gain, Math.cos(reverb.mix * Math.PI * 0.48), immediate);
-      this._setParam(this.revWet.gain, Math.sin(reverb.mix * Math.PI * 0.5) * 0.95, immediate);
+      this._setParam(this.revWet.gain, Math.sin(reverb.mix * Math.PI * 0.5) * 1.08, immediate);
     } else {
       this._setParam(this.revDry.gain, 1, immediate);
       this._setParam(this.revWet.gain, 0, immediate);
-    }
-
-    // 6. Dub Stereo Ping-Pong Delay
-    const dlySec = getDelaySecForDivision(this.bpm, delay.division);
-    this._setParam(this.dlyDelayL.delayTime, dlySec, immediate);
-    this._setParam(this.dlyDelayR.delayTime, dlySec, immediate);
-    this._setParam(this.dlyToneL.frequency, delay.tone, immediate);
-    this._setParam(this.dlyToneR.frequency, delay.tone, immediate);
-
-    if (delay.enabled && delay.mix > 0.005) {
-      this._setParam(this.dlySend.gain, 1, immediate);
-      this._setParam(this.dlyFbL.gain, Math.min(0.86, delay.feedback), immediate);
-      this._setParam(this.dlyFbR.gain, Math.min(0.86, delay.feedback), immediate);
-      this._setParam(this.dlyDry.gain, 1 - delay.mix * 0.45, immediate);
-      this._setParam(this.dlyWet.gain, delay.mix * 0.85, immediate);
-    } else {
-      this._setParam(this.dlySend.gain, 0, immediate);
-      this._setParam(this.dlyFbL.gain, 0, immediate);
-      this._setParam(this.dlyFbR.gain, 0, immediate);
-      this._setParam(this.dlyDry.gain, 1, immediate);
-      this._setParam(this.dlyWet.gain, 0, immediate);
     }
   }
 }
 
 /**
- * Applies the exact same 6-stage Master FX rack inside an OfflineAudioContext for WAV export.
+ * Applies the exact same 4-stage Master FX rack inside an OfflineAudioContext for WAV export.
  */
-export function attachOfflineMasterFx(offlineCtx, sourceNode, destNode, fxState, bpm = 116) {
+export function attachOfflineMasterFx(offlineCtx, sourceNode, destNode, fxState) {
   if (!fxState) {
     sourceNode.connect(destNode);
     return null;
   }
-  const rack = new MasterFxRack(offlineCtx, bpm);
+  const rack = new MasterFxRack(offlineCtx);
   rack.applyState(fxState, true);
   sourceNode.connect(rack.input);
   rack.output.connect(destNode);

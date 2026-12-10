@@ -1,65 +1,199 @@
 /**
- * Quick Drum — 6-Module Master FX Rack UI
+ * Quick Drum — 4-Module Studio Master FX Rack UI
  *
- * Fits cleanly on one screen on both iPad (3x2 grid) and Phone (2x3 grid):
- *   1. 2-BAND EQ  — LOW, L·FRQ, HIGH, H·FRQ
- *   2. TAPE       — REEL | CASS mode switch + DRIVE, WOW, HISS, AGE
- *   3. PUNCH      — Parallel Bus Compressor (THR, RAT, REL, MIX)
- *   4. FILTER     — Performance LP/HP + LFO (CUT, RES, LFO, RATE)
- *   5. SPACE      — Master Reverb (MIX, SIZE, DAMP, PRE)
- *   6. DUB        — Tempo-Synced Stereo Ping-Pong Delay (MIX, TIME, FDBK, TONE)
+ * Exact Visual & Audible Signal Flow Order:
+ *   1. 4-BAND EQ   — HPF, LOW/L·FRQ, L·MID/LM·F, H·MID/HM·F, HIGH/H·FRQ, LPF
+ *   2. COMPRESSOR  — Live scrolling Gain Reduction (GR) graph + THR, RAT, ATK, REL, GAIN (BEFORE Tape)
+ *   3. TAPE        — REEL | CASS mode switch + DRIVE, WOW, HISS, AGE (AFTER Compressor)
+ *   4. REVERB      — Hi-Fi Full-Air Stereo Reverb (MIX, DECAY 120ms–4s, PRE, HPF, DAMP)
  */
 
-import { cloneMasterFx, createDefaultMasterFx, DELAY_DIVISIONS } from '../audio/master-fx.js';
+import { cloneMasterFx, createDefaultMasterFx } from '../audio/master-fx.js';
+
+function formatFreq(v) {
+  if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+  return `${Math.round(v)}Hz`;
+}
+
+function formatDb(v) {
+  const abs = Math.abs(v);
+  if (abs < 0.05) return '0dB';
+  const num = Math.abs(v % 1) > 0.1 ? v.toFixed(1) : String(Math.round(v));
+  return `${v > 0 ? '+' : ''}${num}dB`;
+}
+
+function formatDecay(sec) {
+  if (sec < 1) return `${Math.round(sec * 1000)}ms`;
+  return `${sec.toFixed(2)}s`;
+}
+
+function formatAttack(sec) {
+  const ms = sec * 1000;
+  if (ms < 10) return `${ms.toFixed(1)}ms`;
+  return `${Math.round(ms)}ms`;
+}
 
 const FX_MODULES = [
   {
     id: 'eq',
-    title: '2-BAND EQ',
+    title: '4-BAND EQ',
+    layout: 'eq-grid',
     knobs: [
+      // Row 1: Filters & Band Gains
+      {
+        key: 'hpf',
+        label: 'HPF',
+        min: 20,
+        max: 800,
+        defaultVal: 20,
+        curve: 'log',
+        format: (v) => (v <= 20.5 ? 'OFF' : `${Math.round(v)}Hz`),
+      },
       {
         key: 'lowGain',
         label: 'LOW',
-        min: -12,
-        max: 12,
+        min: -15,
+        max: 15,
         defaultVal: 0,
         bipolar: true,
         step: 0.5,
-        format: (v) => `${v > 0 ? '+' : ''}${Math.abs(v % 1) > 0.1 ? v.toFixed(1) : Math.round(v)}dB`,
+        format: formatDb,
       },
       {
-        key: 'lowFreq',
-        label: 'L·FRQ',
-        min: 45,
-        max: 400,
-        defaultVal: 100,
-        curve: 'log',
-        format: (v) => `${Math.round(v)}Hz`,
+        key: 'lowMidGain',
+        label: 'L·MID',
+        min: -15,
+        max: 15,
+        defaultVal: 0,
+        bipolar: true,
+        step: 0.5,
+        format: formatDb,
+      },
+      {
+        key: 'highMidGain',
+        label: 'H·MID',
+        min: -15,
+        max: 15,
+        defaultVal: 0,
+        bipolar: true,
+        step: 0.5,
+        format: formatDb,
       },
       {
         key: 'highGain',
         label: 'HIGH',
-        min: -12,
-        max: 12,
+        min: -15,
+        max: 15,
         defaultVal: 0,
         bipolar: true,
         step: 0.5,
-        format: (v) => `${v > 0 ? '+' : ''}${Math.abs(v % 1) > 0.1 ? v.toFixed(1) : Math.round(v)}dB`,
+        format: formatDb,
+      },
+      // Row 2: Low-Pass & Band Frequencies
+      {
+        key: 'lpf',
+        label: 'LPF',
+        min: 1500,
+        max: 20000,
+        defaultVal: 20000,
+        curve: 'log',
+        format: (v) => (v >= 19850 ? 'OFF' : formatFreq(v)),
+      },
+      {
+        key: 'lowFreq',
+        label: 'L·FRQ',
+        min: 30,
+        max: 600,
+        defaultVal: 90,
+        curve: 'log',
+        format: formatFreq,
+      },
+      {
+        key: 'lowMidFreq',
+        label: 'LM·F',
+        min: 150,
+        max: 2500,
+        defaultVal: 450,
+        curve: 'log',
+        format: formatFreq,
+      },
+      {
+        key: 'highMidFreq',
+        label: 'HM·F',
+        min: 800,
+        max: 8000,
+        defaultVal: 2500,
+        curve: 'log',
+        format: formatFreq,
       },
       {
         key: 'highFreq',
         label: 'H·FRQ',
-        min: 1500,
-        max: 12000,
-        defaultVal: 6000,
+        min: 1200,
+        max: 16000,
+        defaultVal: 6500,
         curve: 'log',
-        format: (v) => `${(v / 1000).toFixed(1)}k`,
+        format: formatFreq,
+      },
+    ],
+  },
+  {
+    id: 'comp',
+    title: 'COMPRESSOR',
+    layout: 'comp-grid',
+    hasGrMeter: true,
+    knobs: [
+      {
+        key: 'threshold',
+        label: 'THR',
+        min: -48,
+        max: 0,
+        defaultVal: -20,
+        step: 0.5,
+        format: (v) => `${Math.abs(v % 1) > 0.1 ? v.toFixed(1) : Math.round(v)}dB`,
+      },
+      {
+        key: 'ratio',
+        label: 'RAT',
+        min: 1.5,
+        max: 20,
+        defaultVal: 4.0,
+        curve: 'log',
+        format: (v) => `${v >= 10 ? Math.round(v) : v.toFixed(1)}:1`,
+      },
+      {
+        key: 'attack',
+        label: 'ATK',
+        min: 0.0005,
+        max: 0.1,
+        defaultVal: 0.008,
+        curve: 'log',
+        format: formatAttack,
+      },
+      {
+        key: 'release',
+        label: 'REL',
+        min: 0.02,
+        max: 0.6,
+        defaultVal: 0.12,
+        curve: 'log',
+        format: (v) => `${Math.round(v * 1000)}ms`,
+      },
+      {
+        key: 'makeup',
+        label: 'GAIN',
+        min: 0,
+        max: 18,
+        defaultVal: 3.0,
+        step: 0.5,
+        format: (v) => `+${Math.abs(v % 1) > 0.1 ? v.toFixed(1) : Math.round(v)}dB`,
       },
     ],
   },
   {
     id: 'tape',
     title: 'TAPE',
+    layout: 'tape-grid',
     modes: [
       { id: 'reel', label: 'REEL' },
       { id: 'cassette', label: 'CASS' },
@@ -100,94 +234,9 @@ const FX_MODULES = [
     ],
   },
   {
-    id: 'comp',
-    title: 'PUNCH',
-    knobs: [
-      {
-        key: 'threshold',
-        label: 'THR',
-        min: -36,
-        max: 0,
-        defaultVal: -16,
-        step: 1,
-        format: (v) => `${Math.round(v)}dB`,
-      },
-      {
-        key: 'ratio',
-        label: 'RAT',
-        min: 1.5,
-        max: 12,
-        defaultVal: 4,
-        curve: 'log',
-        format: (v) => `${v >= 10 ? Math.round(v) : v.toFixed(1)}:1`,
-      },
-      {
-        key: 'release',
-        label: 'REL',
-        min: 0.03,
-        max: 0.5,
-        defaultVal: 0.14,
-        curve: 'log',
-        format: (v) => `${Math.round(v * 1000)}ms`,
-      },
-      {
-        key: 'mix',
-        label: 'MIX',
-        min: 0,
-        max: 1,
-        defaultVal: 0.7,
-        format: (v) => `${Math.round(v * 100)}%`,
-      },
-    ],
-  },
-  {
-    id: 'filter',
-    title: 'FILTER',
-    knobs: [
-      {
-        key: 'cutoff',
-        label: 'CUT',
-        min: -1,
-        max: 1,
-        defaultVal: 0,
-        bipolar: true,
-        format: (v) =>
-          Math.abs(v) < 0.025
-            ? 'OPEN'
-            : v < 0
-              ? `LP${Math.round((1 + v) * 100)}`
-              : `HP${Math.round(v * 100)}`,
-      },
-      {
-        key: 'resonance',
-        label: 'RES',
-        min: 0,
-        max: 1,
-        defaultVal: 0.25,
-        format: (v) => `${Math.round(v * 100)}%`,
-      },
-      {
-        key: 'lfoDepth',
-        label: 'LFO',
-        min: 0,
-        max: 1,
-        defaultVal: 0,
-        format: (v) => `${Math.round(v * 100)}%`,
-      },
-      {
-        key: 'lfoRate',
-        label: 'RATE',
-        min: 0.2,
-        max: 8,
-        defaultVal: 1.2,
-        curve: 'log',
-        format: (v) => `${v.toFixed(1)}Hz`,
-      },
-    ],
-  },
-  {
     id: 'reverb',
-    title: 'SPACE',
+    title: 'REVERB',
+    layout: 'reverb-grid',
     knobs: [
       {
         key: 'mix',
@@ -198,69 +247,39 @@ const FX_MODULES = [
         format: (v) => `${Math.round(v * 100)}%`,
       },
       {
-        key: 'size',
-        label: 'SIZE',
-        min: 0,
-        max: 1,
-        defaultVal: 0.45,
-        format: (v) => (v < 0.25 ? 'ROOM' : v < 0.55 ? 'PLATE' : v < 0.82 ? 'CHMB' : 'HALL'),
-      },
-      {
-        key: 'damp',
-        label: 'DAMP',
-        min: 1200,
-        max: 14000,
-        defaultVal: 5200,
+        key: 'decay',
+        label: 'DECAY',
+        min: 0.12,
+        max: 4.0,
+        defaultVal: 0.75,
         curve: 'log',
-        format: (v) => `${(v / 1000).toFixed(1)}k`,
+        format: formatDecay,
       },
       {
         key: 'preDelay',
         label: 'PRE',
         min: 0,
-        max: 0.08,
-        defaultVal: 0.018,
+        max: 0.1,
+        defaultVal: 0.012,
         format: (v) => `${Math.round(v * 1000)}ms`,
       },
-    ],
-  },
-  {
-    id: 'delay',
-    title: 'DUB',
-    knobs: [
       {
-        key: 'mix',
-        label: 'MIX',
-        min: 0,
-        max: 1,
-        defaultVal: 0.28,
-        format: (v) => `${Math.round(v * 100)}%`,
-      },
-      {
-        key: 'division',
-        label: 'TIME',
-        min: 0,
-        max: DELAY_DIVISIONS.length - 1,
-        defaultVal: 2,
-        step: 1,
-        format: (v) => DELAY_DIVISIONS[Math.max(0, Math.min(DELAY_DIVISIONS.length - 1, Math.round(v)))].label,
-      },
-      {
-        key: 'feedback',
-        label: 'FDBK',
-        min: 0,
-        max: 0.85,
-        defaultVal: 0.42,
-        format: (v) => `${Math.round(v * 100)}%`,
-      },
-      {
-        key: 'tone',
-        label: 'TONE',
-        min: 600,
-        max: 10000,
-        defaultVal: 3000,
+        key: 'hpf',
+        label: 'HPF',
+        min: 20,
+        max: 1200,
+        defaultVal: 160,
         curve: 'log',
-        format: (v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}Hz`),
+        format: (v) => (v <= 20.5 ? 'OFF' : formatFreq(v)),
+      },
+      {
+        key: 'damp',
+        label: 'DAMP',
+        min: 1500,
+        max: 20000,
+        defaultVal: 14000,
+        curve: 'log',
+        format: (v) => (v >= 19850 ? '20k' : formatFreq(v)),
       },
     ],
   },
@@ -289,7 +308,7 @@ function normToValue(spec, norm) {
   if (spec.step) {
     val = Math.round(val / spec.step) * spec.step;
   }
-  if (spec.bipolar && Math.abs(val) < (spec.max - spec.min) * 0.025) {
+  if (spec.bipolar && Math.abs(val) < (spec.max - spec.min) * 0.022) {
     val = 0;
   }
   return Math.max(spec.min, Math.min(spec.max, val));
@@ -309,20 +328,53 @@ function describeArc(cx, cy, r, startAngle, endAngle) {
   return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} ${sweep} ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
 }
 
+const GR_HISTORY_LEN = 220;
+const GR_MAX_DB = 24;
+
 export class MasterFxView {
-  constructor({ containerEl, initialState, onChange }) {
+  constructor({ containerEl, initialState, onChange, getCompressorReduction }) {
     this.containerEl = containerEl;
     this.state = cloneMasterFx(initialState || createDefaultMasterFx());
     this.onChange = onChange || (() => {});
+    this.getCompressorReduction = getCompressorReduction || (() => 0);
     this._moduleRefs = new Map();
+
+    // Live scrolling Gain Reduction (GR) meter state
+    this._isVisible = false;
+    this._grHistory = new Float32Array(GR_HISTORY_LEN);
+    this._grHead = 0;
+    this._frameMinDb = 0;
+    this._displayPeakDb = 0;
+    this._grRafId = null;
+    this._grPollId = null;
+    this._lastGrFrameTime = 0;
 
     this._buildDOM();
     this.syncUI();
+
+    window.addEventListener('resize', () => {
+      if (this._isVisible) this._drawGrGraph();
+    });
   }
 
   setState(nextState) {
     this.state = cloneMasterFx(nextState);
     this.syncUI();
+  }
+
+  setVisible(visible) {
+    this._isVisible = Boolean(visible);
+    if (this._isVisible) {
+      this._startGrMeter();
+    } else {
+      this._stopGrMeter();
+    }
+  }
+
+  redrawMeter() {
+    if (this._isVisible) {
+      this._drawGrGraph();
+    }
   }
 
   _buildDOM() {
@@ -332,7 +384,7 @@ export class MasterFxView {
 
     for (const mod of FX_MODULES) {
       const card = document.createElement('section');
-      card.className = 'fx-card';
+      card.className = `fx-card is-${mod.layout}`;
       card.id = `fx-card-${mod.id}`;
       card.setAttribute('aria-label', mod.title);
 
@@ -349,6 +401,18 @@ export class MasterFxView {
         `
         : '';
 
+      const grBadgeHtml = mod.hasGrMeter
+        ? `<span class="fx-gr-readout" id="fx-comp-gr-val" aria-label="Gain Reduction">0.0 dB</span>`
+        : '';
+
+      const grStageHtml = mod.hasGrMeter
+        ? `
+          <div class="fx-gr-stage" id="fx-comp-gr-stage" aria-hidden="true">
+            <canvas class="fx-gr-canvas" id="fx-comp-gr-canvas"></canvas>
+          </div>
+        `
+        : '';
+
       card.innerHTML = `
         <div class="fx-header">
           <button type="button" class="fx-power-btn" id="fx-${mod.id}-power" aria-pressed="false">
@@ -356,14 +420,23 @@ export class MasterFxView {
             <span>${mod.title}</span>
           </button>
           ${modeHtml}
+          ${grBadgeHtml}
         </div>
-        <div class="fx-knobs"></div>
+        ${grStageHtml}
+        <div class="fx-knobs is-${mod.layout}"></div>
       `;
 
       const powerBtn = card.querySelector(`#fx-${mod.id}-power`);
       const modeBtns = Array.from(card.querySelectorAll('.fx-mode-opt'));
       const knobsWrap = card.querySelector('.fx-knobs');
       const knobMap = new Map();
+
+      if (mod.hasGrMeter) {
+        this.grStageEl = card.querySelector('#fx-comp-gr-stage');
+        this.grCanvas = card.querySelector('#fx-comp-gr-canvas');
+        this.grCtx = this.grCanvas.getContext('2d');
+        this.grReadoutEl = card.querySelector('#fx-comp-gr-val');
+      }
 
       powerBtn.addEventListener('click', () => {
         this.state[mod.id].enabled = !this.state[mod.id].enabled;
@@ -384,7 +457,7 @@ export class MasterFxView {
 
       for (const spec of mod.knobs) {
         const cell = document.createElement('div');
-        cell.className = 'knob-cell is-fx';
+        cell.className = `knob-cell is-fx is-fx-${mod.id}`;
         cell.innerHTML = `
           <div class="knob-dial" role="slider" tabindex="0" aria-label="${mod.title} ${spec.label}" aria-valuemin="${spec.min}" aria-valuemax="${spec.max}">
             <svg class="knob-arc-svg" viewBox="0 0 54 54" aria-hidden="true">
@@ -489,6 +562,185 @@ export class MasterFxView {
       const cur = valueToNorm(spec, this.state[modId][spec.key] ?? spec.defaultVal);
       commitVal(normToValue(spec, cur + delta));
     });
+  }
+
+  // =========================================================================
+  // Continuous Right-to-Left Scrolling Gain Reduction (GR) Graph
+  // =========================================================================
+
+  _startGrMeter() {
+    if (this._grRafId) return;
+    this._frameMinDb = 0;
+    this._lastGrFrameTime = performance.now();
+
+    // Sample compressor .reduction at ~120 Hz so ultra-fast drum transient dips are never missed
+    this._grPollId = window.setInterval(() => {
+      const db = this.state.comp.enabled ? this.getCompressorReduction() : 0;
+      if (db < this._frameMinDb) {
+        this._frameMinDb = db;
+      }
+    }, 8);
+
+    const step = (now) => {
+      if (!this._isVisible) {
+        this._stopGrMeter();
+        return;
+      }
+
+      const liveDb = this.state.comp.enabled ? this.getCompressorReduction() : 0;
+      const sampleDb = Math.min(this._frameMinDb, liveDb);
+      this._frameMinDb = 0;
+
+      // Advance smoothly at a steady time rate (~60 samples/sec regardless of 60Hz vs 120Hz ProMotion iPad)
+      const dtMs = Math.min(80, Math.max(0, now - this._lastGrFrameTime));
+      const steps = Math.max(1, Math.round(dtMs / 16.67));
+      if (dtMs >= 14) {
+        this._lastGrFrameTime = now;
+        for (let s = 0; s < steps; s++) {
+          this._grHistory[this._grHead] = sampleDb;
+          this._grHead = (this._grHead + 1) % GR_HISTORY_LEN;
+        }
+      }
+
+      // Smooth numeric readout (instant attack downward, gentle readable decay back toward 0)
+      if (sampleDb < this._displayPeakDb) {
+        this._displayPeakDb = sampleDb;
+      } else {
+        this._displayPeakDb = this._displayPeakDb * 0.88 + sampleDb * 0.12;
+        if (Math.abs(this._displayPeakDb) < 0.08) this._displayPeakDb = 0;
+      }
+
+      if (this.grReadoutEl) {
+        const activeDip = this._displayPeakDb < -0.15;
+        this.grReadoutEl.textContent = activeDip
+          ? `${this._displayPeakDb.toFixed(1)} dB`
+          : '0.0 dB';
+        this.grReadoutEl.classList.toggle('is-reducing', activeDip);
+      }
+
+      this._drawGrGraph();
+      this._grRafId = window.requestAnimationFrame(step);
+    };
+
+    this._grRafId = window.requestAnimationFrame(step);
+  }
+
+  _stopGrMeter() {
+    if (this._grRafId) {
+      window.cancelAnimationFrame(this._grRafId);
+      this._grRafId = null;
+    }
+    if (this._grPollId) {
+      window.clearInterval(this._grPollId);
+      this._grPollId = null;
+    }
+  }
+
+  _drawGrGraph() {
+    if (!this.grStageEl || !this.grCanvas || !this.grCtx) return;
+    const rect = this.grStageEl.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (this.grCanvas.width !== targetW || this.grCanvas.height !== targetH) {
+      this.grCanvas.width = targetW;
+      this.grCanvas.height = targetH;
+    }
+
+    const ctx = this.grCtx;
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    const styles = getComputedStyle(document.documentElement);
+    const gridCol = styles.getPropertyValue('--canvas-grid').trim() || 'rgba(255,255,255,0.08)';
+    const mutedCol = styles.getPropertyValue('--ink-muted').trim() || '#6c6f75';
+    const accentCol = styles.getPropertyValue('--accent').trim() || '#E06D3B';
+    const isLight = document.documentElement.dataset.theme === 'light';
+
+    const padTop = 7;
+    const padBottom = 6;
+    const labelColW = 28;
+    const plotW = Math.max(20, w - labelColW);
+    const plotH = Math.max(12, h - padTop - padBottom);
+
+    const dbToY = (db) => {
+      const clamped = Math.max(0, Math.min(GR_MAX_DB, -db));
+      return padTop + (clamped / GR_MAX_DB) * plotH;
+    };
+
+    // Subtle dB reference gridlines & right-side scale labels
+    const ticks = [0, -6, -12, -24];
+    ctx.font = '500 8.5px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+
+    for (const db of ticks) {
+      const y = Math.round(dbToY(db)) + 0.5;
+      ctx.strokeStyle = gridCol;
+      ctx.lineWidth = db === 0 ? 1 : 0.75;
+      ctx.setLineDash(db === 0 ? [] : [2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(plotW, y);
+      ctx.stroke();
+
+      ctx.fillStyle = mutedCol;
+      ctx.fillText(db === 0 ? '0' : String(db), w - 4, y);
+    }
+    ctx.setLineDash([]);
+
+    // Build scrolling right-to-left gain reduction path (oldest at x=0, newest at x=plotW)
+    const zeroY = dbToY(0);
+    const stepX = plotW / (GR_HISTORY_LEN - 1);
+
+    ctx.beginPath();
+    ctx.moveTo(0, zeroY);
+    for (let i = 0; i < GR_HISTORY_LEN; i++) {
+      const idx = (this._grHead + i) % GR_HISTORY_LEN;
+      const x = i * stepX;
+      const y = dbToY(this._grHistory[idx]);
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(plotW, zeroY);
+    ctx.closePath();
+
+    // Soft studio translucent wash between 0dB ceiling and the reduction dips
+    const fillGrad = ctx.createLinearGradient(0, zeroY, 0, padTop + plotH);
+    fillGrad.addColorStop(0, isLight ? 'rgba(204, 82, 34, 0.24)' : 'rgba(224, 109, 59, 0.30)');
+    fillGrad.addColorStop(1, isLight ? 'rgba(204, 82, 34, 0.08)' : 'rgba(224, 109, 59, 0.12)');
+    ctx.fillStyle = fillGrad;
+    ctx.fill();
+
+    // Crisp reduction curve stroke
+    ctx.beginPath();
+    let latestY = zeroY;
+    for (let i = 0; i < GR_HISTORY_LEN; i++) {
+      const idx = (this._grHead + i) % GR_HISTORY_LEN;
+      const x = i * stepX;
+      const y = dbToY(this._grHistory[idx]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+      latestY = y;
+    }
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 1.75;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    // Glowing live tracking dot at the right leading edge
+    if (this.state.comp.enabled) {
+      ctx.beginPath();
+      ctx.arc(plotW - 1, latestY, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = accentCol;
+      ctx.fill();
+    }
+
+    ctx.restore();
   }
 
   syncUI() {

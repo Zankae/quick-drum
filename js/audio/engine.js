@@ -372,8 +372,8 @@ export class AudioEngine {
     this.limiter.release.value = 0.085;
     this.limiter.connect(this.ctx.destination);
 
-    // 6-Stage Master FX Bus Rack (2-Band EQ -> Tape -> Comp -> Filter -> Space -> Dub)
-    this.masterFx = new MasterFxRack(this.ctx, this.bpm);
+    // 4-Stage Studio Master FX Bus Rack (4-Band EQ -> Compressor -> Tape -> Hi-Fi Reverb)
+    this.masterFx = new MasterFxRack(this.ctx);
     this.masterFx.applyState(this.masterFxState, true);
     this.masterFx.output.connect(this.limiter);
 
@@ -404,14 +404,15 @@ export class AudioEngine {
     }
   }
 
+  getCompressorReduction() {
+    return this.masterFx ? this.masterFx.getCompressorReduction() : 0;
+  }
+
   setBpm(bpm) {
     this.bpm = bpm;
     if (this.echoDelayNode && this.ctx) {
       const dottedEighth = Math.max(0.08, Math.min(1.5, (60 / bpm) * 0.75));
       this.echoDelayNode.delayTime.setTargetAtTime(dottedEighth, this.ctx.currentTime, 0.04);
-    }
-    if (this.masterFx) {
-      this.masterFx.setBpm(bpm);
     }
   }
 
