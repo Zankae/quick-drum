@@ -34,6 +34,16 @@ import {
   PRESET_CATEGORIES,
 } from './state/presets.js';
 import {
+  clearPattern,
+  cloneSequencerState,
+  compilePatternToEvents,
+  createDefaultSequencerState,
+  getActivePattern,
+  importLooperEventsToPattern,
+  mergeLiveEventsIntoPattern,
+  patternHasSteps,
+} from './state/sequencer.js';
+import {
   deleteSampleBlob,
   deleteUserPreset,
   listSampleKeys,
@@ -48,6 +58,7 @@ import { DrumSynthView } from './ui/drum-synth-view.js';
 import { ICONS } from './ui/icons.js';
 import { MasterFxView } from './ui/master-fx-view.js';
 import { PadEditor } from './ui/pad-editor.js';
+import { SequencerView } from './ui/sequencer-view.js';
 import { SyncModal } from './ui/sync-modal.js';
 import { TimelineRenderer } from './ui/timeline.js';
 
@@ -56,6 +67,7 @@ const HOLD_DELAY_MS = 180;
 const HOLD_DRAG_UNLOCK_MS = 1000;
 const HOLD_EDIT_MS = 2000;
 const FX_HOLD_BYPASS_MS = 450;
+const TIMELINE_HOLD_SEQ_MS = 450;
 const HOLD_CIRCUMFERENCE = 113.1; // 2 * PI * 18
 const PERSIST_DEBOUNCE_MS = 250;
 
@@ -76,9 +88,10 @@ class QuickDrumApp {
     this.publicSoundLibrary = []; // Synced from GitHub sounds/manifest.json
     this.hiddenPublicIds = new Set();
     this.activePresetId = 'init';
-    this.activeView = 'pads'; // 'pads' | 'synth' | 'fx'
+    this.activeView = 'pads'; // 'pads' | 'synth' | 'fx' | 'seq'
     this.pads = createEmptyPads();
     this.masterFxState = createDefaultMasterFx();
+    this.seqState = createDefaultSequencerState();
     this.customBuffers = new Map(); // sampleId -> AudioBuffer
     this._sampleHashCache = new Map(); // sampleId -> sha256 hex
     this._padElements = [];
@@ -100,11 +113,13 @@ class QuickDrumApp {
     this._kitSavePending = false;
     this._fxSaveTimer = null;
     this._fxSavePending = false;
+    this._seqSaveTimer = null;
+    this._seqSavePending = false;
 
     this.looper = new Looper({
       engine: this.engine,
-      onTriggerPad: (padIndex, audioTime, velocity, fromLooper) => {
-        this._triggerPadAudio(padIndex, audioTime, velocity, fromLooper);
+      onTriggerPad: (padIndex, audioTime, velocity, fromLooper, overrides = null) => {
+        this._triggerPadAudio(padIndex, audioTime, velocity, fromLooper, overrides);
       },
       onStateChange: (state) => this._renderTransport(state),
       onMetronomeTick: () => this._flashMetronome(),
@@ -117,6 +132,7 @@ class QuickDrumApp {
     this._initEditor();
     this._initSynth();
     this._initFx();
+    this._initSequencer();
     this._initTimeline();
     this._bindGlobalEvents();
     this._renderPads();
@@ -152,6 +168,7 @@ class QuickDrumApp {
     this.padsViewEl = document.getElementById('pads-view');
     this.synthViewEl = document.getElementById('synth-view');
     this.fxViewEl = document.getElementById('fx-view');
+    this.seqViewEl = document.getElementById('seq-view');
     this.synthSaveBackdrop = document.getElementById('synth-save-backdrop');
     this.syncBackdrop = document.getElementById('sync-backdrop');
 
@@ -194,6 +211,8 @@ class QuickDrumApp {
     this.trashOverlayEl = document.getElementById('trash-overlay');
     this.trashOverlayIconEl = document.getElementById('trash-overlay-icon');
     this.padGridEl = document.getElementById('pad-grid');
+    this.transportDock = document.getElementById('transport-dock');
+    this.dockHandle = document.getElementById('dock-handle');
     this.timelineStrip = document.getElementById('timeline-strip');
     this.timelineCanvas = document.getElementById('timeline-canvas');
 
@@ -255,7 +274,7 @@ class QuickDrumApp {
   }
 
   setView(view) {
-    if (view !== 'pads' && view !== 'synth' && view !== 'fx') return;
+    if (view !== 'pads' && view !== 'synth' && view !== 'fx' && view !== 'seq') return;
     if (this.activeView === view) return;
     if (this._padDrag) this._finishPadDrag(true);
     this._flushPendingSaves();
@@ -268,10 +287,12 @@ class QuickDrumApp {
     const isPads = view === 'pads';
     const isSynth = view === 'synth';
     const isFx = view === 'fx';
+    const isSeq = view === 'seq';
 
     this.padsViewEl.hidden = !isPads;
     this.synthViewEl.hidden = !isSynth;
     this.fxViewEl.hidden = !isFx;
+    if (this.seqViewEl) this.seqViewEl.hidden = !isSeq;
 
     this.navPadsBtn.classList.toggle('is-active', isPads);
     this.navSynthBtn.classList.toggle('is-active', isSynth);
@@ -289,12 +310,13 @@ class QuickDrumApp {
       }
     } else if (isSynth) {
       this.navSynthBtn.setAttribute('aria-current', 'page');
-    } else {
+    } else if (isFx) {
       this.navFxBtn.setAttribute('aria-current', 'page');
     }
 
     this.synthView.setVisible(isSynth);
     if (this.fxView) this.fxView.setVisible(isFx);
+    if (this.seqView) this.seqView.setVisible(isSeq);
   }
 
   // =========================================================================
@@ -880,11 +902,14 @@ class QuickDrumApp {
 
   _renderPads() {
     for (let i = 0; i < 9; i++) {
-      this._renderSinglePad(i);
+      this._renderSinglePad(i, { refreshSeq: false });
+    }
+    if (this.seqView) {
+      this.seqView.refreshPads();
     }
   }
 
-  _renderSinglePad(index) {
+  _renderSinglePad(index, { refreshSeq = true } = {}) {
     const pad = this.pads[index];
     const el = this._padElements[index];
     if (!pad || !el) return;
@@ -907,6 +932,10 @@ class QuickDrumApp {
 
     const num = String(PAD_DISPLAY_NUMBERS[index]).padStart(2, '0');
     el.setAttribute('aria-label', loaded ? `Pad ${num} ${pad.name}` : `Pad ${num} empty`);
+
+    if (refreshSeq && this.seqView) {
+      this.seqView.refreshPads();
+    }
   }
 
   _flashPad(index, delayMs = 0) {
@@ -956,12 +985,12 @@ class QuickDrumApp {
     this.timeline.draw();
   }
 
-  _triggerPadAudio(padIndex, audioTime, velocity = 1, fromLooper = false) {
+  _triggerPadAudio(padIndex, audioTime, velocity = 1, fromLooper = false, overrides = null) {
     const pad = this.pads[padIndex];
     const buf = this.getPadBuffer(padIndex);
     if (!pad || !buf) return;
 
-    this.engine.triggerPad(pad, buf, audioTime, velocity);
+    this.engine.triggerPad(pad, buf, audioTime, velocity, overrides);
 
     const delayMs = this.engine.ctx
       ? Math.max(0, (audioTime - this.engine.currentTime) * 1000)
@@ -1940,6 +1969,230 @@ class QuickDrumApp {
     }
   }
 
+  // =========================================================================
+  // Groovebox Beat Maker Sequencer (Hold / Swipe Up Timeline Dock)
+  // =========================================================================
+
+  _initSequencer() {
+    if (!this.seqViewEl) return;
+    this.seqView = new SequencerView({
+      containerEl: this.seqViewEl,
+      state: this.seqState,
+      looper: this.looper,
+      getPads: () => this.pads,
+      onStateChange: (nextState, { preservePhase = true, statusWord = null } = {}) => {
+        this.engine.unlock();
+        this.seqState = cloneSequencerState(nextState);
+        this._syncSequencerToLooper({ preservePhase });
+        this._persistSequencerState();
+        if (statusWord) this._showStatus(statusWord);
+      },
+      onTrackMixChange: (muted, soloed) => {
+        this.seqState.muted = muted.slice(0, 9).map(Boolean);
+        this.seqState.soloed = soloed.slice(0, 9).map(Boolean);
+        this.looper.setTrackMix(this.seqState.muted, this.seqState.soloed);
+        this._persistSequencerState();
+      },
+      onTogglePlay: async () => {
+        await this.engine.unlock();
+        this._toggleSequencerPlayback();
+      },
+      onToggleMetronome: async () => {
+        await this.engine.unlock();
+        this.looper.toggleMetronome();
+      },
+      onSetBpm: (bpm) => {
+        this.looper.setBpm(bpm);
+        this._persistWorkingKit();
+      },
+      onTapTempo: () => {
+        this._handleTapTempo();
+      },
+      onAuditionPad: async (padIndex) => {
+        await this.engine.unlock();
+        const pad = this.pads[padIndex];
+        const buf = this.getPadBuffer(padIndex);
+        if (pad && buf) {
+          this.engine.triggerPad(pad, buf, null, 0.92);
+        }
+      },
+      onEditPad: (padIndex) => {
+        this.engine.unlock();
+        this.editor.open(padIndex);
+      },
+      onClose: () => {
+        this.setView('pads');
+      },
+    });
+  }
+
+  _syncSequencerToLooper({ preservePhase = true } = {}) {
+    if (!this.seqState) return;
+    const pat = getActivePattern(this.seqState);
+    const compiled = compilePatternToEvents(pat, this.looper.bpm);
+    this.looper.setTrackMix(this.seqState.muted, this.seqState.soloed);
+    this.looper.loadSequencerEvents({
+      events: compiled.events,
+      loopDuration: compiled.loopDuration,
+      preservePhase,
+    });
+    if (this.timeline) this.timeline.draw();
+  }
+
+  _toggleSequencerPlayback() {
+    const pat = getActivePattern(this.seqState);
+    const compiled = compilePatternToEvents(pat, this.looper.bpm);
+    const isPlaying = this.looper.state === 'playing' || this.looper.state === 'overdub';
+    if (!isPlaying) {
+      if (!this.looper.bpmLocked || (this.looper.events.length === 0 && compiled.events.length > 0)) {
+        this._syncSequencerToLooper({ preservePhase: false });
+      }
+    }
+    this.looper.toggleSequencerPlay(compiled.loopDuration);
+    if (this.timeline) this.timeline.draw();
+  }
+
+  _openSequencerFromTimeline() {
+    this.engine.unlock();
+    const liveEvents = this.looper.events.filter((ev) => ev && ev.source !== 'seq');
+
+    if (liveEvents.length > 0 && this.looper.loopDuration > 0) {
+      if (this.looper.bpmLocked) {
+        // Losslessly fold newly overdubbed live hits into current sequencer groove
+        const activePat = getActivePattern(this.seqState);
+        mergeLiveEventsIntoPattern(activePat, liveEvents, this.looper.loopDuration);
+        if (this.seqView) this.seqView.setState(this.seqState);
+        this._syncSequencerToLooper({ preservePhase: true });
+        this._persistSequencerState({ immediate: true });
+        this._showStatus('MERGED');
+      } else {
+        // Fresh live pad recording -> import with exact velocity & micro-timing pocket
+        const imported = importLooperEventsToPattern(
+          this.looper.events,
+          this.looper.loopDuration,
+          this.looper.bpm,
+          { id: this.seqState.activeSlot, syncMode: this.looper.syncMode }
+        );
+        this.seqState.patterns[this.seqState.activeSlot] = imported;
+        if (this.seqView) this.seqView.setState(this.seqState);
+        this._syncSequencerToLooper({ preservePhase: true });
+        this._persistSequencerState({ immediate: true });
+        this._showStatus('IMPORTED');
+      }
+    } else {
+      this.looper.setTrackMix(this.seqState.muted, this.seqState.soloed);
+    }
+
+    this.setView('seq');
+  }
+
+  _bindTimelineToSequencerGesture() {
+    if (!this.transportDock) return;
+
+    let pid = null;
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let holdTimer = null;
+    let triggered = false;
+    let lastDy = 0;
+    let lastDx = 0;
+
+    const resetDockVisual = () => {
+      if (holdTimer !== null) {
+        window.clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+      this.transportDock.classList.remove('is-holding', 'is-lifting');
+      this.transportDock.style.transform = '';
+    };
+
+    const triggerOpen = () => {
+      if (triggered) return;
+      triggered = true;
+      pid = null;
+      resetDockVisual();
+      if (navigator.vibrate) {
+        try {
+          navigator.vibrate(12);
+        } catch (_) {}
+      }
+      this._openSequencerFromTimeline();
+    };
+
+    this.transportDock.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+      // Preserve native transport buttons, mode switches, and BPM scrubber
+      if (e.target.closest('button, .bpm-control, input, select')) return;
+
+      pid = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      startTime = performance.now();
+      triggered = false;
+      lastDy = 0;
+      lastDx = 0;
+
+      try {
+        this.transportDock.setPointerCapture(pid);
+      } catch (_) {}
+
+      this.transportDock.classList.add('is-holding');
+      holdTimer = window.setTimeout(() => {
+        holdTimer = null;
+        if (pid !== null && !triggered) {
+          triggerOpen();
+        }
+      }, TIMELINE_HOLD_SEQ_MS);
+    });
+
+    this.transportDock.addEventListener('pointermove', (e) => {
+      if (pid !== e.pointerId || triggered) return;
+      const dx = Math.abs(e.clientX - startX);
+      const dy = startY - e.clientY; // Positive = swiping/dragging upward
+      lastDx = dx;
+      lastDy = dy;
+
+      if (Math.hypot(dx, dy) > 12 && holdTimer !== null) {
+        window.clearTimeout(holdTimer);
+        holdTimer = null;
+        this.transportDock.classList.remove('is-holding');
+      }
+
+      if (dy > 6 && dy > dx * 0.7) {
+        this.transportDock.classList.add('is-lifting');
+        const lift = Math.min(54, dy * 0.52);
+        this.transportDock.style.transform = `translateY(-${lift.toFixed(1)}px)`;
+
+        const elapsed = performance.now() - startTime;
+        if (dy >= 38 || (dy >= 24 && elapsed < 220)) {
+          triggerOpen();
+        }
+      } else {
+        this.transportDock.classList.remove('is-lifting');
+        this.transportDock.style.transform = '';
+      }
+    });
+
+    const endGesture = (e) => {
+      if (pid !== e.pointerId) return;
+      pid = null;
+      const elapsed = performance.now() - startTime;
+      const flickedUp = !triggered && lastDy >= 24 && lastDy > lastDx && elapsed < 360;
+      resetDockVisual();
+      if (flickedUp) {
+        triggerOpen();
+      }
+    };
+
+    this.transportDock.addEventListener('pointerup', endGesture);
+    this.transportDock.addEventListener('pointercancel', endGesture);
+
+    const blockCtx = (e) => e.preventDefault();
+    this.timelineStrip?.addEventListener('contextmenu', blockCtx);
+    this.dockHandle?.addEventListener('contextmenu', blockCtx);
+  }
+
   async _storeSynthesizedSample(audioBuffer, name, { arrayBuffer = null, sha256 = null } = {}) {
     const sampleId = `smp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const wavBytes = arrayBuffer || (await encodeAudioBufferToWavBlob(audioBuffer).arrayBuffer());
@@ -2034,7 +2287,8 @@ class QuickDrumApp {
     this.playBtn.setAttribute('aria-label', playingNow ? 'Pause' : 'Play');
 
     // Undo / Clear / Export buttons
-    this.undoBtn.disabled = !st.canUndo;
+    const canUndoNow = st.canUndo || (this.looper.bpmLocked && Boolean(this.seqView?.canUndo));
+    this.undoBtn.disabled = !canUndoNow;
     this.clearBtn.disabled = st.state === 'idle' && !st.hasLoop;
     this.exportBtn.disabled = !st.hasLoop || this._isExporting;
     this.exportBtn.classList.toggle('is-accent', st.hasLoop && !this._isExporting);
@@ -2056,11 +2310,17 @@ class QuickDrumApp {
     if (this.timeline) {
       this.timeline.syncAnimation();
     }
+    if (this.seqView) {
+      this.seqView.syncTransportState();
+    }
   }
 
   _flashMetronome() {
     this.metroBtn.classList.add('is-metro-tick');
     window.setTimeout(() => this.metroBtn.classList.remove('is-metro-tick'), 90);
+    if (this.seqView) {
+      this.seqView.flashMetronome();
+    }
   }
 
   // =========================================================================
@@ -2147,6 +2407,19 @@ class QuickDrumApp {
       migratedLegacyKit = true;
     }
 
+    const savedSeq = await loadMeta('workingSeq');
+    if (savedSeq && typeof savedSeq === 'object') {
+      this.seqState = cloneSequencerState(savedSeq);
+      this.looper.setTrackMix(this.seqState.muted, this.seqState.soloed);
+      if (this.seqView) {
+        this.seqView.setState(this.seqState, { clearUndo: true });
+      }
+      const pat = getActivePattern(this.seqState);
+      if (patternHasSteps(pat)) {
+        this._syncSequencerToLooper({ preservePhase: false });
+      }
+    }
+
     const allEmpty = this.pads.every((p) => p.sourceType === 'empty');
     const isDirty = this.activePresetId === 'init' && allEmpty ? false : Boolean(savedDirty);
     this._setPresetDirty(isDirty);
@@ -2156,6 +2429,9 @@ class QuickDrumApp {
     this._renderPresetMenu();
     if (this.editor.isOpen) {
       this.editor.refresh();
+    }
+    if (this.seqView) {
+      this.seqView.refreshPads();
     }
 
     // All presets, working kit, and sound libraries are hydrated; safe to GC orphaned IndexedDB samples
@@ -2350,12 +2626,38 @@ class QuickDrumApp {
     }, PERSIST_DEBOUNCE_MS);
   }
 
+  _writeSequencerNow() {
+    if (this._seqSaveTimer) {
+      window.clearTimeout(this._seqSaveTimer);
+      this._seqSaveTimer = null;
+    }
+    this._seqSavePending = false;
+    saveMeta('workingSeq', this.seqState);
+  }
+
+  _persistSequencerState({ immediate = false } = {}) {
+    if (immediate) {
+      this._writeSequencerNow();
+      return;
+    }
+    this._seqSavePending = true;
+    if (this._seqSaveTimer) {
+      window.clearTimeout(this._seqSaveTimer);
+    }
+    this._seqSaveTimer = window.setTimeout(() => {
+      this._writeSequencerNow();
+    }, PERSIST_DEBOUNCE_MS);
+  }
+
   _flushPendingSaves() {
     if (this._kitSavePending || this._kitSaveTimer) {
       this._writeWorkingKitNow();
     }
     if (this._fxSavePending || this._fxSaveTimer) {
       this._writeMasterFxNow();
+    }
+    if (this._seqSavePending || this._seqSaveTimer) {
+      this._writeSequencerNow();
     }
   }
 
@@ -3121,14 +3423,26 @@ class QuickDrumApp {
     });
 
     this.undoBtn.addEventListener('click', () => {
+      if (this.looper.bpmLocked && this.seqView && this.seqView.undo()) {
+        this.timeline.draw();
+        return;
+      }
       this.looper.undo();
       this.timeline.draw();
     });
 
     this.clearBtn.addEventListener('click', () => {
       this.looper.clear();
+      if (this.seqState) {
+        clearPattern(getActivePattern(this.seqState));
+        if (this.seqView) this.seqView.setState(this.seqState);
+        this._persistSequencerState({ immediate: true });
+      }
       this.timeline.draw();
     });
+
+    // Hold or swipe up on timeline/transport dock to open the Beat Maker Sequencer
+    this._bindTimelineToSequencerGesture();
 
     this.metroBtn.addEventListener('click', async () => {
       await this.engine.unlock();
@@ -3202,6 +3516,20 @@ class QuickDrumApp {
         return;
       }
 
+      if (this.activeView === 'seq') {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          this.setView('pads');
+          return;
+        }
+        if (e.code === 'Space') {
+          e.preventDefault();
+          this.engine.unlock();
+          this._toggleSequencerPlayback();
+          return;
+        }
+      }
+
       const key = e.key.toLowerCase();
       if (key in KEY_TO_PAD) {
         e.preventDefault();
@@ -3225,7 +3553,7 @@ class QuickDrumApp {
     });
 
     window.addEventListener('keyup', (e) => {
-      if (this.activeView !== 'pads' && this.activeView !== 'fx') return;
+      if (this.activeView !== 'pads' && this.activeView !== 'fx' && this.activeView !== 'seq') return;
       const key = e.key.toLowerCase();
       if (key in KEY_TO_PAD) {
         const idx = KEY_TO_PAD[key];

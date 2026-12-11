@@ -177,8 +177,11 @@
         <div class="pad-grid" id="pad-grid"></div>
       </main>
 
-      <footer class="transport-dock" aria-label="Loop Transport">
-        <div class="timeline-strip" id="timeline-strip">
+      <footer class="transport-dock" id="transport-dock" aria-label="Loop Transport">
+        <div class="dock-handle" id="dock-handle" aria-hidden="true">
+          <span class="dock-handle-bar"></span>
+        </div>
+        <div class="timeline-strip" id="timeline-strip" title="Hold or swipe up to open Beat Maker">
           <canvas class="timeline-canvas" id="timeline-canvas"></canvas>
         </div>
 
@@ -253,6 +256,9 @@
 
     <!-- View 3: 4-Module Master FX Rack -->
     <section class="fx-view" id="fx-view" aria-label="Master FX" hidden></section>
+
+    <!-- View 4: Hardware Groovebox Beat Sequencer (Hold or Swipe Up Timeline Dock) -->
+    <section class="seq-view" id="seq-view" aria-label="Beat Maker Sequencer" hidden></section>
   </div>
 
   <!-- Pad Edit Sheet Modal (Opens on long-press of any pad) -->

@@ -4,6 +4,7 @@
  * Renders 2 full loop cycles and extracts Cycle 2 so cymbal/reverb tails wrap seamlessly!
  */
 
+import { deterministicProbRoll } from '../state/sequencer.js';
 import { createReverbImpulse } from './dsp-utils.js';
 import { createEchoBus, schedulePadVoice } from './engine.js';
 import { attachOfflineMasterFx, getMasterFxLatencySec } from './master-fx.js';
@@ -167,6 +168,10 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = 
   for (let cycle = 0; cycle < totalCycles; cycle++) {
     const baseTime = cycle * loopDur;
     for (const ev of loopData.events) {
+      if (ev.prob !== undefined && ev.prob < 0.999) {
+        const key = ev.probGroup || `${ev.padIndex}:${Math.round(ev.time * 1000)}`;
+        if (deterministicProbRoll(cycle, key) >= ev.prob) continue;
+      }
       const pad = pads[ev.padIndex];
       const buf = bufferMap.get(ev.padIndex);
       if (!pad || !buf) continue;
@@ -181,6 +186,7 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = 
         startTime: baseTime + ev.time,
         velocity: ev.velocity,
         chokeRegistry,
+        overrides: ev.overrides || null,
       });
     }
   }

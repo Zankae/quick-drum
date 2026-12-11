@@ -124,6 +124,7 @@ export function schedulePadVoice({
   startTime,
   velocity = 1,
   chokeRegistry = null,
+  overrides = null,
 }) {
   if (!buffer || !pad) return null;
 
@@ -141,7 +142,8 @@ export function schedulePadVoice({
     }
   }
 
-  const rate = Math.pow(2, (pad.tune || 0) / 12);
+  const effTune = Math.max(-24, Math.min(24, (pad.tune || 0) + (overrides?.tuneOffset || 0)));
+  const rate = Math.pow(2, effTune / 12);
   const trimStart = Math.max(0, Math.min(0.98, pad.trimStart || 0));
   const trimEnd = Math.max(trimStart + 0.01, Math.min(1, pad.trimEnd ?? 1));
   const offsetSec = trimStart * playBuf.duration;
@@ -181,7 +183,7 @@ export function schedulePadVoice({
   }
 
   // 3. Bipolar DJ/MPC Filter (left = LP, center = bypass, right = HP)
-  const filtVal = pad.filter || 0;
+  const filtVal = Math.max(-1, Math.min(1, (pad.filter || 0) + (overrides?.filterOffset || 0)));
   if (Math.abs(filtVal) > 0.02) {
     const filter = ctx.createBiquadFilter();
     const q = 0.7 + (pad.resonance || 0) * 11.5;
@@ -436,7 +438,7 @@ export class AudioEngine {
     });
   }
 
-  triggerPad(pad, buffer, time = null, velocity = 1) {
+  triggerPad(pad, buffer, time = null, velocity = 1, overrides = null) {
     const ctx = this.ensureContext();
     if (ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
@@ -452,6 +454,7 @@ export class AudioEngine {
       startTime: when,
       velocity,
       chokeRegistry: this.chokeRegistry,
+      overrides,
     });
   }
 

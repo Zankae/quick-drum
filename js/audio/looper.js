@@ -12,6 +12,8 @@
  *   paused    -> togglePlayPause() -> playing (from t=0)
  */
 
+import { deterministicProbRoll } from '../state/sequencer.js';
+
 export class Looper {
   constructor({ engine, onTriggerPad, onStateChange, onMetronomeTick }) {
     this.engine = engine;
@@ -25,10 +27,15 @@ export class Looper {
     this.syncMode = 'free'; // 'free' (guitar pedal) | 'sync' (DAW bar snap)
     this.quantize = false;
 
-    this.events = []; // { id, padIndex, velocity, rawTime, duration, takeId, recordedInCycle }
+    this.events = []; // { id, padIndex, velocity, rawTime, takeId, recordedInCycle, prob?, probGroup?, overrides?, source? }
     this.loopDuration = 0; // seconds
+    this.bpmLocked = false; // true when events are driven by the step sequencer (always scales cleanly with BPM)
     this.currentTakeId = 0;
     this._nextEventId = 1;
+
+    // Per-pad Mute & Solo mix state (shared across Sequencer, Live playback, & WAV export)
+    this.mutedPads = new Set();
+    this.soloedPads = new Set();
 
     // Timing anchors (in AudioContext seconds)
     this.recordStartTime = 0;
@@ -60,6 +67,84 @@ export class Looper {
     return this.state === 'playing' || this.state === 'overdub' || this._metroRunning;
   }
 
+  setTrackMix(mutedArr = [], soloedArr = []) {
+    this.mutedPads.clear();
+    this.soloedPads.clear();
+    for (let i = 0; i < 9; i++) {
+      if (mutedArr[i]) this.mutedPads.add(i);
+      if (soloedArr[i]) this.soloedPads.add(i);
+    }
+  }
+
+  isPadAudible(padIndex) {
+    if (this.soloedPads.size > 0) return this.soloedPads.has(padIndex);
+    return !this.mutedPads.has(padIndex);
+  }
+
+  /**
+   * Hot-swaps compiled step-sequencer events into the live loop clock without stopping playback!
+   */
+  loadSequencerEvents({ events, loopDuration, preservePhase = true }) {
+    const prevDur = this.loopDuration;
+    const now = this.engine.ctx ? this.engine.currentTime : 0;
+    const isActivePlay = this.state === 'playing' || this.state === 'overdub';
+
+    let prevElapsed = 0;
+    if (isActivePlay && prevDur > 0) {
+      prevElapsed = Math.max(0, now - this.loopStartTime) % prevDur;
+    }
+
+    this.events = Array.isArray(events) ? events.map((ev) => ({ ...ev })) : [];
+    this.loopDuration = Math.max(0, Number(loopDuration) || 0);
+    this.bpmLocked = true;
+    this.currentTakeId = 0;
+    this._nextEventId = this.events.length + 1;
+
+    if (this.events.length === 0) {
+      if (isActivePlay) {
+        // Keep transport clock rolling silently if user clears while auditioning in sequencer
+        if (preservePhase && this.loopDuration > 0) {
+          const nextPos = prevElapsed % this.loopDuration;
+          this.loopStartTime = now - nextPos;
+        }
+      } else if (this.state === 'paused') {
+        this.state = 'idle';
+      }
+      this._emit();
+      return;
+    }
+
+    if (isActivePlay && this.loopDuration > 0) {
+      if (preservePhase) {
+        const nextPos = prevDur > 0 ? prevElapsed % this.loopDuration : 0;
+        this.loopStartTime = now - nextPos;
+      }
+      this._lastScheduledAbs = Math.max(this.loopStartTime - 0.0005, now - 0.0005);
+      this._metroLastLoopBeatAbs = -1;
+      this._ensureTimer();
+      this._tickScheduler();
+    } else if (this.state === 'idle' && this.loopDuration > 0) {
+      this.state = 'paused';
+    }
+
+    this._emit();
+  }
+
+  /**
+   * Returns current 0-based step index [0..totalSteps-1] while playing, or -1 if stopped.
+   */
+  getCurrentStep(totalSteps = 16) {
+    if (
+      (this.state !== 'playing' && this.state !== 'overdub') ||
+      this.loopDuration <= 0 ||
+      totalSteps <= 0
+    ) {
+      return -1;
+    }
+    const { progress } = this.getProgress();
+    return Math.min(totalSteps - 1, Math.max(0, Math.floor(progress * totalSteps)));
+  }
+
   /**
    * Returns normalized playhead progress [0..1) and elapsed seconds for UI visualization.
    */
@@ -88,7 +173,7 @@ export class Looper {
   getEventOffset(ev) {
     if (!this.loopDuration) return ev.rawTime;
     let t = ev.rawTime;
-    if (this.quantize) {
+    if (this.quantize && ev.source !== 'seq') {
       const step = (60 / this.bpm) / 4; // 1/16th note
       t = Math.round(t / step) * step;
       if (t >= this.loopDuration - 0.002) t = 0;
@@ -99,20 +184,27 @@ export class Looper {
   }
 
   /**
-   * Export snapshot of events with current quantize applied for WAV rendering.
+   * Export snapshot of audible events with current quantize, mute/solo, overrides, and probability for WAV rendering.
    */
   getExportData() {
     if (!this.hasLoop) return null;
+    const audibleEvents = this.events
+      .filter((ev) => this.isPadAudible(ev.padIndex))
+      .map((ev) => ({
+        padIndex: ev.padIndex,
+        velocity: ev.velocity,
+        time: this.getEventOffset(ev),
+        prob: ev.prob !== undefined ? ev.prob : 1,
+        probGroup: ev.probGroup || null,
+        overrides: ev.overrides || null,
+      }))
+      .sort((a, b) => a.time - b.time);
+
+    if (!audibleEvents.length) return null;
     return {
       bpm: this.bpm,
       duration: this.loopDuration,
-      events: this.events
-        .map((ev) => ({
-          padIndex: ev.padIndex,
-          velocity: ev.velocity,
-          time: this.getEventOffset(ev),
-        }))
-        .sort((a, b) => a.time - b.time),
+      events: audibleEvents,
     };
   }
 
@@ -122,8 +214,8 @@ export class Looper {
     const oldBpm = this.bpm;
     this.bpm = clamped;
 
-    // In SYNC mode, proportionally stretch existing loop like a DAW
-    if (this.syncMode === 'sync' && this.loopDuration > 0 && this.state !== 'closing') {
+    // In SYNC mode or when Sequencer-driven, proportionally stretch loop cleanly like a DAW
+    if ((this.syncMode === 'sync' || this.bpmLocked) && this.loopDuration > 0 && this.state !== 'closing') {
       const ratio = oldBpm / clamped;
       const now = this.engine.ctx ? this.engine.currentTime : 0;
 
@@ -191,6 +283,7 @@ export class Looper {
       case 'idle': {
         this.events = [];
         this.loopDuration = 0;
+        this.bpmLocked = false;
         this.currentTakeId = 0;
         this.state = 'armed';
         if (this.metronomeEnabled) {
@@ -249,6 +342,36 @@ export class Looper {
   }
 
   /**
+   * Groovebox Sequencer Play / Stop — lets you start the playhead rolling even on a fresh blank bar
+   * so you can tap steps in live TR-808 / Digitakt style!
+   */
+  toggleSequencerPlay(loopDuration) {
+    this.engine.ensureContext();
+    const now = this.engine.currentTime;
+
+    if (this.state === 'playing' || this.state === 'overdub') {
+      this.state = this.events.length > 0 ? 'paused' : 'idle';
+      this._metroRunning = false;
+      this._stopTimer();
+      this._emit();
+      return;
+    }
+
+    if (this.state === 'recording' || this.state === 'closing' || this.state === 'armed') {
+      this.state = this.events.length > 0 ? 'paused' : 'idle';
+      this._metroRunning = false;
+      this._stopTimer();
+    }
+
+    if (loopDuration > 0) {
+      this.loopDuration = loopDuration;
+      this.bpmLocked = true;
+      this._metroRunning = false;
+      this._startPlayback(now, 'playing');
+    }
+  }
+
+  /**
    * Play / Pause Transport Button.
    */
   togglePlayPause() {
@@ -256,7 +379,7 @@ export class Looper {
     const now = this.engine.currentTime;
 
     if (this.state === 'playing' || this.state === 'overdub') {
-      this.state = 'paused';
+      this.state = this.events.length > 0 ? 'paused' : 'idle';
       this._metroRunning = false;
       this._stopTimer();
       this._emit();
@@ -417,6 +540,7 @@ export class Looper {
     this.state = 'idle';
     this.events = [];
     this.loopDuration = 0;
+    this.bpmLocked = false;
     this.currentTakeId = 0;
     this.closingTargetDuration = 0;
     this._closingPlaybackArmed = false;
@@ -696,12 +820,17 @@ export class Looper {
 
           for (let i = 0; i < this.events.length; i++) {
             const ev = this.events[i];
+            if (!this.isPadAudible(ev.padIndex)) continue;
             const offset = this.getEventOffset(ev);
             if (this._shouldSkipEventInCycle(ev, cycle, offset)) continue;
             const evAbs = cycleOrigin + offset;
 
             if (evAbs > winStart && evAbs <= winEnd) {
-              this.onTriggerPad(ev.padIndex, evAbs, ev.velocity, true);
+              if (ev.prob !== undefined && ev.prob < 0.999) {
+                const key = ev.probGroup || `${ev.padIndex}:${ev.id}`;
+                if (deterministicProbRoll(cycle, key) >= ev.prob) continue;
+              }
+              this.onTriggerPad(ev.padIndex, evAbs, ev.velocity, true, ev.overrides || null);
             }
           }
         }
