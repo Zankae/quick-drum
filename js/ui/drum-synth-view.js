@@ -193,6 +193,7 @@ export class DrumSynthView {
     this._pendingOverridePad = null;
     this._isVisible = false;
     this._isPublishing = false;
+    this._savedForBuffer = null;
 
     this._buildDOM();
     this._buildSaveModal();
@@ -598,7 +599,10 @@ export class DrumSynthView {
       const buf = this.ensureRenderedBuffer();
       const name = this._getCleanSoundName();
       const category = this.saveCategorySelect.value;
-      await this.onSaveToLibrary(buf, name, category);
+      const res = await this.onSaveToLibrary(buf, name, category, this._getSavedMeta(buf));
+      if (res && typeof res === 'object') {
+        this._recordSavedMeta(buf, res);
+      }
     });
 
     this.publishPublicBtn.addEventListener('click', async () => {
@@ -611,7 +615,10 @@ export class DrumSynthView {
       this.publishPublicBtn.classList.add('is-busy');
       this.publishPublicBtn.innerHTML = `${ICONS.spinner}<span>Publishing</span>`;
       try {
-        await this.onPublishPublic(buf, name, category);
+        const published = await this.onPublishPublic(buf, name, category, this._getSavedMeta(buf));
+        if (published && typeof published === 'object' && published.id) {
+          this._recordSavedMeta(buf, { publicEntry: published, localSampleId: null });
+        }
       } finally {
         this._isPublishing = false;
         this.publishPublicBtn.disabled = false;
@@ -630,7 +637,10 @@ export class DrumSynthView {
       const buf = this.ensureRenderedBuffer();
       const name = this._getCleanSoundName();
       this._clearPendingOverride();
-      await this.onSaveToPad(targetIdx, buf, name);
+      const res = await this.onSaveToPad(targetIdx, buf, name, this._getSavedMeta(buf));
+      if (res && typeof res === 'object') {
+        this._recordSavedMeta(buf, res);
+      }
       this.closeSaveModal();
     });
 
@@ -719,13 +729,39 @@ export class DrumSynthView {
           this._clearPendingOverride();
           const buf = this.ensureRenderedBuffer();
           const name = this._getCleanSoundName();
-          await this.onSaveToPad(i, buf, name);
+          const res = await this.onSaveToPad(i, buf, name, this._getSavedMeta(buf));
+          if (res && typeof res === 'object') {
+            this._recordSavedMeta(buf, res);
+          }
           this.closeSaveModal();
         }
       });
 
       this.miniPadGrid.appendChild(btn);
     }
+  }
+
+  _getSavedMeta(buf) {
+    if (!buf || !this._savedForBuffer || this._savedForBuffer.buffer !== buf) {
+      return null;
+    }
+    return {
+      publicEntry: this._savedForBuffer.publicEntry || null,
+      localSampleId: this._savedForBuffer.localSampleId || null,
+    };
+  }
+
+  _recordSavedMeta(buf, patch) {
+    if (!buf || !patch) return;
+    const prev =
+      this._savedForBuffer && this._savedForBuffer.buffer === buf
+        ? this._savedForBuffer
+        : { buffer: buf, publicEntry: null, localSampleId: null };
+    this._savedForBuffer = {
+      buffer: buf,
+      publicEntry: 'publicEntry' in patch ? patch.publicEntry : prev.publicEntry,
+      localSampleId: 'localSampleId' in patch ? patch.localSampleId : prev.localSampleId,
+    };
   }
 
   // =========================================================================
@@ -735,7 +771,9 @@ export class DrumSynthView {
   setVisible(visible) {
     this._isVisible = visible;
     if (visible) {
-      this.rerenderPreview();
+      if (!this.renderedBuffer || this._renderDirty) {
+        this.rerenderPreview();
+      }
       window.requestAnimationFrame(() => {
         if (this._isVisible) this.drawWaveform();
       });
@@ -770,6 +808,7 @@ export class DrumSynthView {
         this._previewRafId = null;
       }
       this.renderedBuffer = renderSynthPatch(ctx, this.patch);
+      this._savedForBuffer = null;
       this._renderDirty = false;
       if (this._isVisible) {
         this.drawWaveform();
@@ -787,6 +826,7 @@ export class DrumSynthView {
       this.engine.ensureContext();
     }
     this.renderedBuffer = renderSynthPatch(this.engine.ctx, this.patch);
+    this._savedForBuffer = null;
     this._renderDirty = false;
     if (this._isVisible) {
       this.drawWaveform();

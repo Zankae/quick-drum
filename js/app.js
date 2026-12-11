@@ -9,6 +9,7 @@ import { Looper } from './audio/looper.js';
 import { cloneMasterFx, createDefaultMasterFx } from './audio/master-fx.js';
 import { downloadWavBlob, encodeAudioBufferToWavBlob, renderLoopToWav } from './audio/wav-export.js';
 import {
+  computeAudioHash,
   deletePublicPresetFromGitHub,
   deletePublicSoundFromGitHub,
   fetchPublicPresetList,
@@ -16,6 +17,7 @@ import {
   fetchPublicSoundList,
   isSyncConnected,
   loadSyncConfig,
+  normalizeParamsSignature,
   publishPresetToGitHub,
   publishSoundToGitHub,
 } from './state/github-sync.js';
@@ -78,6 +80,7 @@ class QuickDrumApp {
     this.pads = clonePads(this.builtinPresets.find((p) => p.id === 'basic-drums').pads);
     this.masterFxState = createDefaultMasterFx();
     this.customBuffers = new Map(); // sampleId -> AudioBuffer
+    this._sampleHashCache = new Map(); // sampleId -> sha256 hex
     this._padElements = [];
     this._hitTimers = new Map();
     this._statusTimer = null;
@@ -1056,6 +1059,7 @@ class QuickDrumApp {
     const cached = await loadSampleBlob(sampleId);
     if (cached && cached.arrayBuffer) {
       try {
+        if (cached.sha256) this._sampleHashCache.set(sampleId, cached.sha256);
         const decoded = await this.engine.decodeAudioData(cached.arrayBuffer);
         this.customBuffers.set(sampleId, decoded);
         return decoded;
@@ -1072,8 +1076,10 @@ class QuickDrumApp {
     try {
       const bytes = await fetchPublicSoundBytes(entry, loadSyncConfig());
       const decoded = await this.engine.decodeAudioData(bytes);
+      const sha256 = entry.sha256 || (await computeAudioHash(bytes));
+      if (sha256) this._sampleHashCache.set(sampleId, sha256);
       this.customBuffers.set(sampleId, decoded);
-      await saveSampleBlob(sampleId, `${entry.name || sampleId}.wav`, bytes, 'audio/wav');
+      await saveSampleBlob(sampleId, `${entry.name || sampleId}.wav`, bytes, 'audio/wav', sha256);
       return decoded;
     } catch (_) {
       return null;
@@ -1087,6 +1093,7 @@ class QuickDrumApp {
       const blobRec = await loadSampleBlob(sampleId);
       if (blobRec && blobRec.arrayBuffer) {
         if (blobRec.mimeType === 'audio/wav') {
+          if (blobRec.sha256) this._sampleHashCache.set(sampleId, blobRec.sha256);
           return blobRec.arrayBuffer;
         }
         const decoded =
@@ -1108,6 +1115,215 @@ class QuickDrumApp {
       }
     }
     return null;
+  }
+
+  async _getSampleHash(sampleId, arrayBuffer = null) {
+    if (sampleId && this._sampleHashCache.has(sampleId)) {
+      return this._sampleHashCache.get(sampleId);
+    }
+
+    if (arrayBuffer && arrayBuffer.byteLength > 0) {
+      const hash = await computeAudioHash(arrayBuffer);
+      if (sampleId && hash) this._sampleHashCache.set(sampleId, hash);
+      return hash;
+    }
+
+    if (!sampleId) return null;
+
+    const pub = this.publicSoundLibrary.find((s) => s.id === sampleId);
+    if (pub && pub.sha256) {
+      this._sampleHashCache.set(sampleId, pub.sha256);
+      return pub.sha256;
+    }
+
+    const blobRec = await loadSampleBlob(sampleId);
+    if (blobRec) {
+      if (blobRec.sha256 && blobRec.mimeType === 'audio/wav') {
+        this._sampleHashCache.set(sampleId, blobRec.sha256);
+        return blobRec.sha256;
+      }
+      const wavBytes = await this._resolveSampleWavBytes(sampleId, null);
+      if (wavBytes) {
+        const hash = await computeAudioHash(wavBytes);
+        if (hash) this._sampleHashCache.set(sampleId, hash);
+        return hash;
+      }
+    } else if (this.customBuffers.has(sampleId)) {
+      const wavBytes = await this._resolveSampleWavBytes(sampleId, null);
+      if (wavBytes) {
+        const hash = await computeAudioHash(wavBytes);
+        if (hash) this._sampleHashCache.set(sampleId, hash);
+        return hash;
+      }
+    }
+
+    return null;
+  }
+
+  async _findExistingPublicSound(
+    audioHash,
+    { params = null, audioOnly = false, matchName = null, fetchUncheckedByName = false } = {}
+  ) {
+    if (!audioHash || !this.publicSoundLibrary.length) return null;
+    const targetParamSig = normalizeParamsSignature(params);
+    const matchesEntry = (pub) => {
+      if (!pub || this.hiddenPublicIds.has(pub.id)) return false;
+      if (audioOnly) return true;
+      return normalizeParamsSignature(pub.params) === targetParamSig;
+    };
+
+    // 1. Fast path: entries that already store sha256 in sounds/manifest.json or in-memory cache
+    const directMatches = [];
+    for (const pub of this.publicSoundLibrary) {
+      if (!matchesEntry(pub)) continue;
+      const knownHash = pub.sha256 || this._sampleHashCache.get(pub.id) || null;
+      if (knownHash && knownHash === audioHash) {
+        directMatches.push(pub);
+      }
+    }
+    if (directMatches.length) {
+      if (audioOnly) {
+        return directMatches.find((p) => normalizeParamsSignature(p.params) === '') || directMatches[0];
+      }
+      return directMatches[0];
+    }
+
+    // 2. Fallback for legacy public entries (published before sha256 was stored in manifest.json)
+    const normalizedMatchName = matchName ? String(matchName).trim().toLowerCase() : '';
+    const legacyCandidates = this.publicSoundLibrary.filter(
+      (pub) => matchesEntry(pub) && !pub.sha256 && !this._sampleHashCache.has(pub.id)
+    );
+    const legacyMatches = [];
+
+    for (const pub of legacyCandidates) {
+      let hash = null;
+      const cached = await loadSampleBlob(pub.id);
+      if (cached && cached.arrayBuffer) {
+        hash = cached.sha256 || (await computeAudioHash(cached.arrayBuffer));
+        if (hash) this._sampleHashCache.set(pub.id, hash);
+      } else if (
+        fetchUncheckedByName &&
+        normalizedMatchName &&
+        String(pub.name || '').trim().toLowerCase() === normalizedMatchName
+      ) {
+        try {
+          const bytes = await fetchPublicSoundBytes(pub, loadSyncConfig());
+          hash = await computeAudioHash(bytes);
+          if (hash) this._sampleHashCache.set(pub.id, hash);
+        } catch (_) {}
+      }
+      if (hash && hash === audioHash) {
+        legacyMatches.push(pub);
+      }
+    }
+
+    if (legacyMatches.length) {
+      if (audioOnly) {
+        return legacyMatches.find((p) => normalizeParamsSignature(p.params) === '') || legacyMatches[0];
+      }
+      return legacyMatches[0];
+    }
+
+    return null;
+  }
+
+  async _findExistingPrivateSound(audioHash, { name = null, params = null } = {}) {
+    if (!audioHash) return null;
+    const targetParamSig = normalizeParamsSignature(params);
+    const normName = name ? String(name).trim().toLowerCase() : null;
+
+    for (const item of this.localSoundLibrary) {
+      if (!item || item.sourceType !== 'custom' || !item.sampleId) continue;
+      if (normalizeParamsSignature(item.params) !== targetParamSig) continue;
+      if (normName && String(item.name || '').trim().toLowerCase() !== normName) continue;
+      const itemHash = await this._getSampleHash(item.sampleId);
+      if (itemHash && itemHash === audioHash) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  async _upgradeLocalSampleReferencesToPublic(oldSampleIds, audioHash, published, { persistKit = true } = {}) {
+    if (!published || !published.id) return false;
+    const oldIdSet = new Set((oldSampleIds || []).filter((id) => typeof id === 'string' && id));
+    const pubParamSig = normalizeParamsSignature(published.params);
+
+    const matchesLocalSample = async (sampleId) => {
+      if (!sampleId || sampleId === published.id) return false;
+      if (oldIdSet.has(sampleId)) return true;
+      if (!audioHash) return false;
+      const hash = await this._getSampleHash(sampleId);
+      return Boolean(hash && hash === audioHash);
+    };
+
+    // 1. Upgrade any active custom pads pointing at the same local sample / identical WAV bytes
+    let updatedPads = false;
+    for (let i = 0; i < this.pads.length; i++) {
+      const pad = this.pads[i];
+      if (!pad || pad.sourceType !== 'custom' || !pad.sampleId) continue;
+      if (await matchesLocalSample(pad.sampleId)) {
+        pad.sourceType = 'public';
+        pad.visibility = 'public';
+        pad.sampleId = published.id;
+        pad.publicFile = published.file;
+        updatedPads = true;
+      }
+    }
+
+    if (updatedPads) {
+      this._renderPads();
+      if (persistKit) this._persistWorkingKit(false, { immediate: true });
+    }
+
+    // 2. Upgrade matching custom pads inside saved private presets so promoting them later never re-uploads
+    for (let pIdx = 0; pIdx < this.userPresets.length; pIdx++) {
+      const preset = this.userPresets[pIdx];
+      if (!preset || !Array.isArray(preset.pads)) continue;
+      let presetChanged = false;
+      for (const pad of preset.pads) {
+        if (!pad || pad.sourceType !== 'custom' || !pad.sampleId) continue;
+        if (await matchesLocalSample(pad.sampleId)) {
+          pad.sourceType = 'public';
+          pad.visibility = 'public';
+          pad.sampleId = published.id;
+          pad.publicFile = published.file;
+          presetChanged = true;
+        }
+      }
+      if (presetChanged) {
+        await saveUserPreset(preset);
+      }
+    }
+
+    // 3. Remove any redundant private library entries that are now promoted to this public sound
+    if (this.localSoundLibrary.length) {
+      const kept = [];
+      let removedPrivate = false;
+      for (const item of this.localSoundLibrary) {
+        if (
+          item &&
+          item.sourceType === 'custom' &&
+          item.sampleId &&
+          normalizeParamsSignature(item.params) === pubParamSig &&
+          (await matchesLocalSample(item.sampleId))
+        ) {
+          removedPrivate = true;
+          continue;
+        }
+        kept.push(item);
+      }
+      if (removedPrivate) {
+        this.localSoundLibrary = kept;
+        await saveMeta('soundLibrary', this.localSoundLibrary);
+      }
+    }
+
+    if (this.editor && this.editor.isOpen && updatedPads) {
+      this.editor.refresh();
+    }
+
+    return updatedPads;
   }
 
   async _publishPrivateLibraryEntry(entry) {
@@ -1135,22 +1351,43 @@ class QuickDrumApp {
         return;
       }
 
-      const published = await publishSoundToGitHub({
-        config: cfg,
-        name: entry.name,
-        category: normalizeSoundCategory(entry.category, entry.name, entry.builtinId),
-        color: entry.color || 'amber',
-        choke: entry.choke || '',
+      const audioHash = await computeAudioHash(arrayBuffer);
+      let published = await this._findExistingPublicSound(audioHash, {
         params: entry.params || null,
-        arrayBuffer,
+        matchName: entry.name,
+        fetchUncheckedByName: true,
       });
 
-      // Cache locally under the new public ID so playback stays instant & offline
+      if (!published) {
+        published = await publishSoundToGitHub({
+          config: cfg,
+          name: entry.name,
+          category: normalizeSoundCategory(entry.category, entry.name, entry.builtinId),
+          color: entry.color || 'amber',
+          choke: entry.choke || '',
+          params: entry.params || null,
+          sha256: audioHash,
+          arrayBuffer,
+        });
+      }
+
+      if (audioHash) {
+        published = { ...published, sha256: published.sha256 || audioHash };
+        this._sampleHashCache.set(published.id, published.sha256);
+      }
+
+      // Cache locally under the public ID so playback stays instant & offline
       const decoded =
         (entry.sampleId && this.customBuffers.get(entry.sampleId)) ||
         (await this.engine.decodeAudioData(arrayBuffer));
       this.customBuffers.set(published.id, decoded);
-      await saveSampleBlob(published.id, `${published.name}.wav`, arrayBuffer, 'audio/wav');
+      await saveSampleBlob(
+        published.id,
+        `${published.name}.wav`,
+        arrayBuffer,
+        'audio/wav',
+        published.sha256 || audioHash
+      );
 
       // Replace private entry with public entry cleanly
       this.localSoundLibrary = this.localSoundLibrary.filter((item) => item.id !== entry.id);
@@ -1161,19 +1398,13 @@ class QuickDrumApp {
       await saveMeta('soundLibrary', this.localSoundLibrary);
       await saveMeta('cachedPublicSounds', this.publicSoundLibrary);
 
-      // Upgrade any pads currently pointing at the promoted private sample
+      // Upgrade any custom pads/presets pointing at the promoted private sample
       // (Require truthy entry.sampleId so tweaked built-in entries with sampleId === null never overwrite empty/built-in pads)
-      let updatedPads = false;
-      for (let i = 0; i < this.pads.length; i++) {
-        if (entry.sampleId && this.pads[i].sampleId === entry.sampleId) {
-          this.pads[i].sourceType = 'public';
-          this.pads[i].visibility = 'public';
-          this.pads[i].sampleId = published.id;
-          this.pads[i].publicFile = published.file;
-          updatedPads = true;
-        }
+      if (entry.sampleId) {
+        await this._upgradeLocalSampleReferencesToPublic([entry.sampleId], audioHash, published, {
+          persistKit: true,
+        });
       }
-      if (updatedPads) this._persistWorkingKit(false, { immediate: true });
 
       publishedOk = true;
       this._showStatus('PUBLISHED');
@@ -1188,81 +1419,157 @@ class QuickDrumApp {
     }
   }
 
-  async _publishAudioBufferToGitHub(audioBuffer, name, category = null) {
+  async _publishAudioBufferToGitHub(audioBuffer, name, category = null, meta = null) {
     const cfg = loadSyncConfig();
     if (!isSyncConnected(cfg)) {
       this.syncModal.open({
         onConnected: async () => {
-          await this._publishAudioBufferToGitHub(audioBuffer, name, category);
+          await this._publishAudioBufferToGitHub(audioBuffer, name, category, meta);
         },
       });
-      return false;
+      return null;
     }
 
+    let published = null;
     this._sampleOpsInFlight++;
     try {
       const wavBlob = encodeAudioBufferToWavBlob(audioBuffer);
       const arrayBuffer = await wavBlob.arrayBuffer();
-      const published = await publishSoundToGitHub({
-        config: cfg,
-        name,
-        category: normalizeSoundCategory(category, name),
-        color: 'amber',
-        choke: '',
-        arrayBuffer,
+      const audioHash = await computeAudioHash(arrayBuffer);
+
+      published = await this._findExistingPublicSound(audioHash, {
+        params: null,
+        matchName: name,
+        fetchUncheckedByName: true,
       });
 
+      if (!published) {
+        published = await publishSoundToGitHub({
+          config: cfg,
+          name,
+          category: normalizeSoundCategory(category, name),
+          color: 'amber',
+          choke: '',
+          sha256: audioHash,
+          arrayBuffer,
+        });
+      }
+
+      if (audioHash) {
+        published = { ...published, sha256: published.sha256 || audioHash };
+        this._sampleHashCache.set(published.id, published.sha256);
+      }
+
       this.customBuffers.set(published.id, audioBuffer);
-      await saveSampleBlob(published.id, `${published.name}.wav`, arrayBuffer, 'audio/wav');
+      await saveSampleBlob(
+        published.id,
+        `${published.name}.wav`,
+        arrayBuffer,
+        'audio/wav',
+        published.sha256 || audioHash
+      );
       this.publicSoundLibrary = [
         ...this.publicSoundLibrary.filter((p) => p.id !== published.id),
         published,
       ];
       await saveMeta('cachedPublicSounds', this.publicSoundLibrary);
+
+      const localIds = meta?.localSampleId ? [meta.localSampleId] : [];
+      await this._upgradeLocalSampleReferencesToPublic(localIds, audioHash, published, {
+        persistKit: true,
+      });
+
       this._showStatus('PUBLISHED');
-      return true;
     } catch (_) {
       this._showStatus('ERROR');
-      return false;
+      published = null;
     } finally {
       this._sampleOpsInFlight--;
     }
+
+    if (published) {
+      this._gcOrphanedSamples().catch(() => {});
+    }
+    return published;
   }
 
   /**
    * Ensures every custom local sample used by a preset is uploaded to GitHub
    * before publishing/updating a public preset so all pads play across every device.
+   * Deduplicates against existing public sounds (and across pads) by SHA-256 content hash
+   * so already-published sounds are reused rather than duplicated.
    */
   async _preparePadsForPublicPreset(rawPads, config) {
     this._sampleOpsInFlight++;
     try {
+      // Refresh live public sound manifest first so sounds published from any device are seen
+      try {
+        const latestPublic = await fetchPublicSoundList(config);
+        if (Array.isArray(latestPublic)) {
+          this.publicSoundLibrary = latestPublic;
+          await saveMeta('cachedPublicSounds', latestPublic);
+        }
+      } catch (_) {}
+
       const prepared = clonePads(rawPads);
       const uploadedByLocalId = new Map();
+      const uploadedByHash = new Map();
       let activePadsUpgraded = false;
 
       for (let i = 0; i < prepared.length; i++) {
         const p = prepared[i];
         if (p.sourceType !== 'custom' || !p.sampleId) continue;
 
-        let pub = uploadedByLocalId.get(p.sampleId);
+        const oldLocalId = p.sampleId;
+        let pub = uploadedByLocalId.get(oldLocalId) || null;
+        let audioHash = null;
+
         if (!pub) {
-          const arrayBuffer = await this._resolveSampleWavBytes(p.sampleId, null);
+          const arrayBuffer = await this._resolveSampleWavBytes(oldLocalId, null);
           if (!arrayBuffer) continue;
-          const cleanName = (p.name || 'DRUM').trim().slice(0, 18) || 'DRUM';
-          pub = await publishSoundToGitHub({
-            config,
-            name: cleanName,
-            category: inferSoundCategory(cleanName),
-            color: p.color || 'amber',
-            choke: p.choke || '',
-            arrayBuffer,
-          });
-          uploadedByLocalId.set(p.sampleId, pub);
+          audioHash = await computeAudioHash(arrayBuffer);
+
+          pub =
+            (audioHash && uploadedByHash.get(audioHash)) ||
+            (await this._findExistingPublicSound(audioHash, {
+              audioOnly: true,
+              matchName: p.name,
+              fetchUncheckedByName: true,
+            }));
+
+          if (!pub) {
+            const cleanName = (p.name || 'DRUM').trim().slice(0, 18) || 'DRUM';
+            pub = await publishSoundToGitHub({
+              config,
+              name: cleanName,
+              category: inferSoundCategory(cleanName),
+              color: p.color || 'amber',
+              choke: p.choke || '',
+              sha256: audioHash,
+              reuseByAudioOnly: true,
+              arrayBuffer,
+            });
+          }
+
+          if (audioHash) {
+            pub = { ...pub, sha256: pub.sha256 || audioHash };
+            this._sampleHashCache.set(pub.id, pub.sha256);
+            uploadedByHash.set(audioHash, pub);
+          }
+          uploadedByLocalId.set(oldLocalId, pub);
 
           const decoded =
-            this.customBuffers.get(p.sampleId) || (await this.engine.decodeAudioData(arrayBuffer));
+            this.customBuffers.get(oldLocalId) ||
+            this.customBuffers.get(pub.id) ||
+            (await this.engine.decodeAudioData(arrayBuffer));
           this.customBuffers.set(pub.id, decoded);
-          await saveSampleBlob(pub.id, `${pub.name}.wav`, arrayBuffer, 'audio/wav');
+          await saveSampleBlob(
+            pub.id,
+            `${pub.name}.wav`,
+            arrayBuffer,
+            'audio/wav',
+            pub.sha256 || audioHash
+          );
           this.publicSoundLibrary = [
             ...this.publicSoundLibrary.filter((s) => s.id !== pub.id),
             pub,
@@ -1270,22 +1577,19 @@ class QuickDrumApp {
           await saveMeta('cachedPublicSounds', this.publicSoundLibrary);
         }
 
-        const oldLocalId = p.sampleId;
         p.sourceType = 'public';
         p.visibility = 'public';
         p.sampleId = pub.id;
         p.publicFile = pub.file;
 
-        // Upgrade matching active pads so working kit seamlessly shares the public ID
-        for (let j = 0; j < this.pads.length; j++) {
-          if (oldLocalId && this.pads[j].sampleId === oldLocalId) {
-            this.pads[j].sourceType = 'public';
-            this.pads[j].visibility = 'public';
-            this.pads[j].sampleId = pub.id;
-            this.pads[j].publicFile = pub.file;
-            activePadsUpgraded = true;
-          }
-        }
+        // Upgrade matching active pads, private presets & remove redundant private library twins
+        const upgraded = await this._upgradeLocalSampleReferencesToPublic(
+          [oldLocalId],
+          audioHash || pub.sha256 || null,
+          pub,
+          { persistKit: false }
+        );
+        if (upgraded) activePadsUpgraded = true;
       }
 
       if (activePadsUpgraded) {
@@ -1472,10 +1776,43 @@ class QuickDrumApp {
         downloadWavBlob(blob, `${slug}.wav`);
         this._showStatus('WAV');
       },
-      onSaveToLibrary: async (audioBuffer, name, category = null) => {
+      onSaveToLibrary: async (audioBuffer, name, category = null, meta = null) => {
         this._sampleOpsInFlight++;
         try {
-          const { sampleId } = await this._storeSynthesizedSample(audioBuffer, name);
+          const wavBlob = encodeAudioBufferToWavBlob(audioBuffer);
+          const arrayBuffer = await wavBlob.arrayBuffer();
+          const audioHash = await computeAudioHash(arrayBuffer);
+
+          // If this exact synth sound is already published publicly, avoid creating a duplicate private twin
+          const existingPublic =
+            meta?.publicEntry ||
+            (await this._findExistingPublicSound(audioHash, { params: null, matchName: name }));
+          if (existingPublic) {
+            this._showStatus('SAVED');
+            return { publicEntry: existingPublic, localSampleId: null };
+          }
+
+          // If an identical private library entry already exists, reuse it cleanly
+          const existingPrivate = await this._findExistingPrivateSound(audioHash, {
+            name,
+            params: null,
+          });
+          if (existingPrivate) {
+            this._showStatus('SAVED');
+            return { localSampleId: existingPrivate.sampleId, publicEntry: null };
+          }
+
+          let sampleId = meta?.localSampleId || null;
+          if (!sampleId || (!this.customBuffers.has(sampleId) && !(await loadSampleBlob(sampleId)))) {
+            const stored = await this._storeSynthesizedSample(audioBuffer, name, {
+              arrayBuffer,
+              sha256: audioHash,
+            });
+            sampleId = stored.sampleId;
+          } else if (audioHash) {
+            this._sampleHashCache.set(sampleId, audioHash);
+          }
+
           const entry = {
             id: `snd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
             name: name.slice(0, 18),
@@ -1493,26 +1830,76 @@ class QuickDrumApp {
           this.localSoundLibrary = [...this.localSoundLibrary, entry];
           await saveMeta('soundLibrary', this.localSoundLibrary);
           this._showStatus('SAVED');
+          return { localSampleId: sampleId, publicEntry: null };
         } finally {
           this._sampleOpsInFlight--;
         }
       },
-      onPublishPublic: async (audioBuffer, name, category = null) => {
-        await this._publishAudioBufferToGitHub(audioBuffer, name, category);
+      onPublishPublic: async (audioBuffer, name, category = null, meta = null) => {
+        return await this._publishAudioBufferToGitHub(audioBuffer, name, category, meta);
       },
-      onSaveToPad: async (padIndex, audioBuffer, name) => {
+      onSaveToPad: async (padIndex, audioBuffer, name, meta = null) => {
         let saved = false;
+        let result = null;
         this._sampleOpsInFlight++;
         try {
-          const { sampleId } = await this._storeSynthesizedSample(audioBuffer, name);
+          const wavBlob = encodeAudioBufferToWavBlob(audioBuffer);
+          const arrayBuffer = await wavBlob.arrayBuffer();
+          const audioHash = await computeAudioHash(arrayBuffer);
+
+          // Reuse existing public sound if user already published this exact sound (in this modal or earlier!)
+          const publicEntry =
+            meta?.publicEntry ||
+            (await this._findExistingPublicSound(audioHash, { params: null, matchName: name }));
+
           const existingColor = this.pads[padIndex]?.color || 'amber';
-          this.pads[padIndex] = createDefaultPad(padIndex, {
-            name: name.slice(0, 14).toUpperCase(),
-            sourceType: 'custom',
-            visibility: 'private',
-            sampleId,
-            color: existingColor,
-          });
+          if (publicEntry && publicEntry.id) {
+            if (audioHash) this._sampleHashCache.set(publicEntry.id, publicEntry.sha256 || audioHash);
+            this.customBuffers.set(publicEntry.id, audioBuffer);
+            await saveSampleBlob(
+              publicEntry.id,
+              `${publicEntry.name || name}.wav`,
+              arrayBuffer,
+              'audio/wav',
+              publicEntry.sha256 || audioHash
+            );
+            this.pads[padIndex] = createDefaultPad(padIndex, {
+              name: name.slice(0, 14).toUpperCase(),
+              sourceType: 'public',
+              visibility: 'public',
+              sampleId: publicEntry.id,
+              publicFile: publicEntry.file || null,
+              color: existingColor,
+            });
+            result = { publicEntry, localSampleId: null };
+          } else {
+            let sampleId = meta?.localSampleId || null;
+            if (!sampleId) {
+              const existingPrivate = await this._findExistingPrivateSound(audioHash, {
+                params: null,
+              });
+              if (existingPrivate) sampleId = existingPrivate.sampleId;
+            }
+            if (!sampleId || (!this.customBuffers.has(sampleId) && !(await loadSampleBlob(sampleId)))) {
+              const stored = await this._storeSynthesizedSample(audioBuffer, name, {
+                arrayBuffer,
+                sha256: audioHash,
+              });
+              sampleId = stored.sampleId;
+            } else if (audioHash) {
+              this._sampleHashCache.set(sampleId, audioHash);
+            }
+
+            this.pads[padIndex] = createDefaultPad(padIndex, {
+              name: name.slice(0, 14).toUpperCase(),
+              sourceType: 'custom',
+              visibility: 'private',
+              sampleId,
+              color: existingColor,
+            });
+            result = { localSampleId: sampleId, publicEntry: null };
+          }
+
           this._renderSinglePad(padIndex);
           this._persistWorkingKit(true, { immediate: true });
           this._showStatus('SAVED');
@@ -1521,6 +1908,7 @@ class QuickDrumApp {
           this._sampleOpsInFlight--;
         }
         if (saved) this._gcOrphanedSamples().catch(() => {});
+        return result;
       },
     });
   }
@@ -1547,14 +1935,15 @@ class QuickDrumApp {
     this.navFxBtn.classList.toggle('has-active-fx', anyActive);
   }
 
-  async _storeSynthesizedSample(audioBuffer, name) {
+  async _storeSynthesizedSample(audioBuffer, name, { arrayBuffer = null, sha256 = null } = {}) {
     const sampleId = `smp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const wavBlob = encodeAudioBufferToWavBlob(audioBuffer);
-    const arrayBuffer = await wavBlob.arrayBuffer();
-    // Cache live AudioBuffer immediately and persist WAV bytes in IndexedDB
+    const wavBytes = arrayBuffer || (await encodeAudioBufferToWavBlob(audioBuffer).arrayBuffer());
+    const hash = sha256 || (await computeAudioHash(wavBytes));
+    // Cache live AudioBuffer immediately and persist WAV bytes + hash in IndexedDB
     this.customBuffers.set(sampleId, audioBuffer);
-    await saveSampleBlob(sampleId, `${name}.wav`, arrayBuffer, 'audio/wav');
-    return { sampleId };
+    if (hash) this._sampleHashCache.set(sampleId, hash);
+    await saveSampleBlob(sampleId, `${name}.wav`, wavBytes, 'audio/wav', hash);
+    return { sampleId, sha256: hash };
   }
 
   async importSampleFile(padIndex, file) {
@@ -1564,9 +1953,12 @@ class QuickDrumApp {
       const arrayBuffer = await file.arrayBuffer();
       const decoded = await this.engine.decodeAudioData(arrayBuffer);
       const sampleId = `smp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const mimeType = file.type || 'audio/wav';
+      const sha256 = mimeType === 'audio/wav' ? await computeAudioHash(arrayBuffer) : null;
 
       this.customBuffers.set(sampleId, decoded);
-      await saveSampleBlob(sampleId, file.name, arrayBuffer, file.type || 'audio/wav');
+      if (sha256) this._sampleHashCache.set(sampleId, sha256);
+      await saveSampleBlob(sampleId, file.name, arrayBuffer, mimeType, sha256);
 
       const cleanName = file.name
         .replace(/\.[^/.]+$/, '')
@@ -1830,6 +2222,7 @@ class QuickDrumApp {
         if (this._sampleOpsInFlight > 0 || this._presetBusy || this._publishingPresetId) break;
         await deleteSampleBlob(id);
         this.customBuffers.delete(id);
+        this._sampleHashCache.delete(id);
         deletedCount++;
       }
 
@@ -1837,6 +2230,11 @@ class QuickDrumApp {
         for (const id of Array.from(this.customBuffers.keys())) {
           if (!referenced.has(id)) {
             this.customBuffers.delete(id);
+          }
+        }
+        for (const id of Array.from(this._sampleHashCache.keys())) {
+          if (!referenced.has(id)) {
+            this._sampleHashCache.delete(id);
           }
         }
       }
@@ -2272,6 +2670,7 @@ class QuickDrumApp {
         return;
       }
 
+      let updatedOk = false;
       this._presetBusy = true;
       this.presetUpdateBtn.disabled = true;
       this.presetUpdateBtn.textContent = 'Saving...';
@@ -2291,11 +2690,15 @@ class QuickDrumApp {
         this._persistWorkingKit(false, { immediate: true });
         this._closePresetPopover();
         this._showStatus('UPDATED');
+        updatedOk = true;
       } catch (_) {
         this._showStatus('ERROR');
       } finally {
         this._presetBusy = false;
         this._renderPresetMenu();
+      }
+      if (updatedOk) {
+        this._gcOrphanedSamples().catch(() => {});
       }
       return;
     }
@@ -2411,6 +2814,7 @@ class QuickDrumApp {
     const matchesActiveBasicDrums =
       rawName.toLowerCase() === 'basic drums' && !this.deletedBuiltinPresetIds.has('basic-drums');
 
+    let publishedOk = false;
     this._presetBusy = true;
     this.presetPublishBtn.disabled = true;
     this.presetPublishBtn.textContent = 'Publishing...';
@@ -2437,6 +2841,7 @@ class QuickDrumApp {
       this._persistWorkingKit(false, { immediate: true });
       this._closePresetPopover();
       this._showStatus('PUBLISHED');
+      publishedOk = true;
     } catch (_) {
       this._showStatus('ERROR');
     } finally {
@@ -2444,6 +2849,9 @@ class QuickDrumApp {
       this.presetPublishBtn.disabled = false;
       this.presetPublishBtn.textContent = 'Publish Public';
       this._renderPresetMenu();
+    }
+    if (publishedOk) {
+      this._gcOrphanedSamples().catch(() => {});
     }
   }
 

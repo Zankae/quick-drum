@@ -55,13 +55,15 @@ function runTx(storeName, mode, operation) {
   });
 }
 
-export async function saveSampleBlob(id, name, arrayBuffer, mimeType = 'audio/wav') {
+export async function saveSampleBlob(id, name, arrayBuffer, mimeType = 'audio/wav', sha256 = null) {
   try {
     // Store an independent copy so detachment never corrupts IndexedDB write
     const copy = arrayBuffer.slice(0);
-    await runTx(STORE_SAMPLES, 'readwrite', (s) =>
-      s.put({ id, name, mimeType, arrayBuffer: copy, updatedAt: Date.now() })
-    );
+    const record = { id, name, mimeType, arrayBuffer: copy, updatedAt: Date.now() };
+    if (typeof sha256 === 'string' && sha256) {
+      record.sha256 = sha256;
+    }
+    await runTx(STORE_SAMPLES, 'readwrite', (s) => s.put(record));
     return true;
   } catch (_) {
     return false;

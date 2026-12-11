@@ -6,6 +6,7 @@
       "name": "NEW DRUM",
       "shortLabel": "NEW DRUM",
       "file": "sounds/pub_1796859571672_s72r-new-drum.wav",
+      "sha256": "ba3ec17fd7a06fa80c53f21f476d4809687c7e3eeca4775437c72d070dd51306",
       "color": "amber",
       "choke": "",
       "publishedAt": 1796859577401
@@ -16,6 +17,7 @@
       "shortLabel": "KICK 1",
       "category": "Kicks",
       "file": "sounds/pub_1797014850383_g8b5-kick-1.wav",
+      "sha256": "19f4e1f2654d4823c483909b16564d739ad4f030b0251185a2f5abbb5ba5908c",
       "color": "amber",
       "choke": "",
       "publishedAt": 1797014852184
@@ -26,6 +28,7 @@
       "shortLabel": "HIHAT 1",
       "category": "Hi-Hats",
       "file": "sounds/pub_1797015332131_m20f-hihat-1.wav",
+      "sha256": "ec933da0272077b5b54737cc198edc983323db27c973866bd2aa473c74fe2b69",
       "color": "amber",
       "choke": "",
       "publishedAt": 1797015333848
@@ -36,39 +39,10 @@
       "shortLabel": "SNARE 1",
       "category": "Snares",
       "file": "sounds/pub_1797015731143_1l59-snare-1.wav",
+      "sha256": "7de668c534654252f524b27e7b2603ce7cb57f90258e2bc3c9aed9cac01ab300",
       "color": "amber",
       "choke": "",
       "publishedAt": 1797015733170
-    },
-    {
-      "id": "pub_1797015972315_vfxg",
-      "name": "KICK 1",
-      "shortLabel": "KICK 1",
-      "category": "Kicks",
-      "file": "sounds/pub_1797015972315_vfxg-kick-1.wav",
-      "color": "amber",
-      "choke": "",
-      "publishedAt": 1797015974261
-    },
-    {
-      "id": "pub_1797015975930_j3yp",
-      "name": "SNARE 1",
-      "shortLabel": "SNARE 1",
-      "category": "Snares",
-      "file": "sounds/pub_1797015975930_j3yp-snare-1.wav",
-      "color": "amber",
-      "choke": "",
-      "publishedAt": 1797015977684
-    },
-    {
-      "id": "pub_1797015979446_lh71",
-      "name": "HIHAT 1",
-      "shortLabel": "HIHAT 1",
-      "category": "Hi-Hats",
-      "file": "sounds/pub_1797015979446_lh71-hihat-1.wav",
-      "color": "sand",
-      "choke": "A",
-      "publishedAt": 1797015981051
     }
   ]
 }
