@@ -110,6 +110,38 @@ export function cloneMasterFx(src) {
   };
 }
 
+const DYNAMICS_COMPRESSOR_LOOKAHEAD_SEC = 0.006;
+const DISABLE_DISCONNECT_DELAY_MS = 130;
+
+function computeTapeModParams(tape) {
+  const isCass = tape.mode === 'cassette';
+  const wow = Math.max(0, Math.min(1, Number(tape.wow) || 0));
+  if (wow <= 0.001) {
+    return { wowDepth: 0, flutterDepth: 0, centerDelay: 0 };
+  }
+  const wowDepth = wow * (isCass ? 0.0044 : 0.0017);
+  const flutterDepth = wow * (isCass ? 0.00072 : 0.00024);
+  const centerDelay = wowDepth + flutterDepth + 0.0005;
+  return { wowDepth, flutterDepth, centerDelay };
+}
+
+/**
+ * Returns the deterministic audio latency (in seconds) introduced by
+ * enabled Master FX stages (DynamicsCompressor lookahead + Tape center delay).
+ */
+export function getMasterFxLatencySec(fxState) {
+  if (!fxState || typeof fxState !== 'object') return 0;
+  const s = cloneMasterFx(fxState);
+  let latency = 0;
+  if (s.comp.enabled) {
+    latency += DYNAMICS_COMPRESSOR_LOOKAHEAD_SEC;
+  }
+  if (s.tape.enabled && s.tape.wow > 0.001) {
+    latency += computeTapeModParams(s.tape).centerDelay;
+  }
+  return latency;
+}
+
 // =========================================================================
 // Shared Tape & Hi-Fi Reverb DSP Helpers
 // =========================================================================
@@ -311,6 +343,18 @@ export class MasterFxRack {
     this.state = createDefaultMasterFx();
     this._reverbStep = -1;
     this._reverbIrCache = new Map();
+    this._hissBuffer = null;
+
+    this._eqConnected = false;
+    this._compConnected = false;
+    this._tapeConnected = false;
+    this._revConnected = false;
+    this._disconnectTimers = { eq: null, comp: null, tape: null, reverb: null };
+
+    this.wowOsc = null;
+    this.flutterOsc = null;
+    this.dropOsc = null;
+    this.hissSource = null;
 
     this.input = ctx.createGain();
     this.output = ctx.createGain();
@@ -323,10 +367,12 @@ export class MasterFxRack {
     const ctx = this.ctx;
 
     // -----------------------------------------------------------------------
-    // 1. 4-Band Master EQ + HPF & LPF (Clean Bypass Switch)
+    // 1. 4-Band Master EQ + HPF & LPF (Clean Bypass Switch; wet chain disconnected when OFF)
     // -----------------------------------------------------------------------
     this.eqBypass = ctx.createGain();
+    this.eqBypass.gain.value = 1;
     this.eqWet = ctx.createGain();
+    this.eqWet.gain.value = 0;
     this.eqOut = ctx.createGain();
 
     this.eqHpf = ctx.createBiquadFilter();
@@ -354,20 +400,21 @@ export class MasterFxRack {
     this.input.connect(this.eqBypass);
     this.eqBypass.connect(this.eqOut);
 
-    this.input.connect(this.eqHpf);
+    // Internal EQ chain (connected to input/eqOut only while eq.enabled)
     this.eqHpf.connect(this.eqLow);
     this.eqLow.connect(this.eqLowMid);
     this.eqLowMid.connect(this.eqHighMid);
     this.eqHighMid.connect(this.eqHigh);
     this.eqHigh.connect(this.eqLpf);
     this.eqLpf.connect(this.eqWet);
-    this.eqWet.connect(this.eqOut);
 
     // -----------------------------------------------------------------------
-    // 2. Bus Compressor — BEFORE Tape! (100% Serial Insert: Zero Lookahead Comb Delay)
+    // 2. Bus Compressor — BEFORE Tape! (100% Serial Insert; disconnected when OFF)
     // -----------------------------------------------------------------------
     this.compBypass = ctx.createGain();
+    this.compBypass.gain.value = 1;
     this.compWet = ctx.createGain();
+    this.compWet.gain.value = 0;
     this.compMakeup = ctx.createGain();
     this.compOut = ctx.createGain();
 
@@ -377,17 +424,19 @@ export class MasterFxRack {
     this.eqOut.connect(this.compBypass);
     this.compBypass.connect(this.compOut);
 
-    this.eqOut.connect(this.compNode);
+    // Internal Compressor chain (connected to eqOut/compOut only while comp.enabled)
     this.compNode.connect(this.compMakeup);
     this.compMakeup.connect(this.compWet);
-    this.compWet.connect(this.compOut);
 
     // -----------------------------------------------------------------------
     // 3. Tape Machine (Reel-to-Reel & Cassette) — AFTER Compressor!
+    //    Sources (3 LFOs + hiss loop) & wet chain run ONLY while tape.enabled.
     // -----------------------------------------------------------------------
     this.tapeIn = ctx.createGain();
     this.tapeDry = ctx.createGain();
+    this.tapeDry.gain.value = 1;
     this.tapeWet = ctx.createGain();
+    this.tapeWet.gain.value = 0;
     this.tapeOut = ctx.createGain();
 
     this.compOut.connect(this.tapeIn);
@@ -410,48 +459,37 @@ export class MasterFxRack {
     this.tapeShaper = ctx.createWaveShaper();
     this.tapeShaper.oversample = '2x';
 
+    // Gentle 20Hz DC-blocking HPF right after asymmetric saturation so dynamic DC
+    // offset never feeds into downstream LP filter, reverb convolver, or limiter.
+    this.tapeDcBlock = ctx.createBiquadFilter();
+    this.tapeDcBlock.type = 'highpass';
+    this.tapeDcBlock.frequency.value = 20;
+    this.tapeDcBlock.Q.value = 0.707;
+
     this.tapeLp = ctx.createBiquadFilter();
     this.tapeLp.type = 'lowpass';
     this.tapeLp.Q.value = 0.65;
 
-    // Wow & Flutter modulated delay line (14ms center allows smooth pitch drift both ways)
+    // Wow & Flutter modulated delay line (0s when wow is off; tightly centered when active)
     this.tapeDelay = ctx.createDelay(0.1);
-    this.tapeDelay.delayTime.value = 0.014;
+    this.tapeDelay.delayTime.value = 0;
 
-    this.wowOsc = ctx.createOscillator();
-    this.wowOsc.type = 'sine';
-    this.wowOsc.frequency.value = 0.55;
     this.wowGain = ctx.createGain();
     this.wowGain.gain.value = 0;
-    this.wowOsc.connect(this.wowGain);
     this.wowGain.connect(this.tapeDelay.delayTime);
-    this.wowOsc.start();
 
-    this.flutterOsc = ctx.createOscillator();
-    this.flutterOsc.type = 'sine';
-    this.flutterOsc.frequency.value = 5.8;
     this.flutterGain = ctx.createGain();
     this.flutterGain.gain.value = 0;
-    this.flutterOsc.connect(this.flutterGain);
     this.flutterGain.connect(this.tapeDelay.delayTime);
-    this.flutterOsc.start();
 
     // Subtle cassette micro-dropout / amplitude flutter modulation
     this.tapeDropGain = ctx.createGain();
     this.tapeDropGain.gain.value = 1;
-    this.dropOsc = ctx.createOscillator();
-    this.dropOsc.type = 'triangle';
-    this.dropOsc.frequency.value = 1.37;
     this.dropDepth = ctx.createGain();
     this.dropDepth.gain.value = 0;
-    this.dropOsc.connect(this.dropDepth);
     this.dropDepth.connect(this.tapeDropGain.gain);
-    this.dropOsc.start();
 
-    // Tape Hiss Loop (shaped distinctly for Reel vs Cassette)
-    this.hissSource = ctx.createBufferSource();
-    this.hissSource.buffer = createTapeHissBuffer(ctx, 4.0);
-    this.hissSource.loop = true;
+    // Tape Hiss tone shaping (hissBuffer & hissSource created lazily on enable)
     this.hissHp = ctx.createBiquadFilter();
     this.hissHp.type = 'highpass';
     this.hissHp.frequency.value = 3200;
@@ -461,27 +499,28 @@ export class MasterFxRack {
     this.hissGain = ctx.createGain();
     this.hissGain.gain.value = 0;
 
-    this.hissSource.connect(this.hissHp);
     this.hissHp.connect(this.hissLp);
     this.hissLp.connect(this.hissGain);
     this.hissGain.connect(this.tapeWet);
-    this.hissSource.start();
 
-    this.tapeIn.connect(this.tapeHp);
+    // Internal Tape chain (connected to tapeIn/tapeOut only while tape.enabled)
     this.tapeHp.connect(this.tapeBump);
     this.tapeBump.connect(this.tapeMid);
     this.tapeMid.connect(this.tapeShaper);
-    this.tapeShaper.connect(this.tapeLp);
+    this.tapeShaper.connect(this.tapeDcBlock);
+    this.tapeDcBlock.connect(this.tapeLp);
     this.tapeLp.connect(this.tapeDelay);
     this.tapeDelay.connect(this.tapeDropGain);
     this.tapeDropGain.connect(this.tapeWet);
-    this.tapeWet.connect(this.tapeOut);
 
     // -----------------------------------------------------------------------
     // 4. Hi-Fi Master Reverb (Pre-Delay + Full-Air Stereo IR + HPF + DAMP + Air Shelf)
+    //    IR built lazily & revPreDelay -> revConvolver connected ONLY while reverb.enabled.
     // -----------------------------------------------------------------------
     this.revDry = ctx.createGain();
+    this.revDry.gain.value = 1;
     this.revWet = ctx.createGain();
+    this.revWet.gain.value = 0;
 
     this.revPreDelay = ctx.createDelay(0.15);
     this.revConvolver = ctx.createConvolver();
@@ -503,18 +542,183 @@ export class MasterFxRack {
     this.tapeOut.connect(this.revDry);
     this.revDry.connect(this.output);
 
-    this.tapeOut.connect(this.revPreDelay);
-    this.revPreDelay.connect(this.revConvolver);
+    // Internal Reverb return chain (revPreDelay -> revConvolver connected only while reverb.enabled)
     this.revConvolver.connect(this.revHpf);
     this.revHpf.connect(this.revDamp);
     this.revDamp.connect(this.revAir);
     this.revAir.connect(this.revWet);
+  }
+
+  _clearDisconnectTimer(key) {
+    if (this._disconnectTimers[key] !== null) {
+      clearTimeout(this._disconnectTimers[key]);
+      this._disconnectTimers[key] = null;
+    }
+  }
+
+  _scheduleDisconnect(key, immediate, disconnectFn) {
+    this._clearDisconnectTimer(key);
+    if (immediate) {
+      disconnectFn();
+    } else {
+      this._disconnectTimers[key] = setTimeout(() => {
+        this._disconnectTimers[key] = null;
+        disconnectFn();
+      }, DISABLE_DISCONNECT_DELAY_MS);
+    }
+  }
+
+  _safeDisconnect(src, dst) {
+    if (!src) return;
+    try {
+      if (dst !== undefined) {
+        src.disconnect(dst);
+      } else {
+        src.disconnect();
+      }
+    } catch (_) {
+      // Already disconnected
+    }
+  }
+
+  _connectEq() {
+    this._clearDisconnectTimer('eq');
+    if (this._eqConnected) return false;
+    this.input.connect(this.eqHpf);
+    this.eqWet.connect(this.eqOut);
+    this._eqConnected = true;
+    return true;
+  }
+
+  _disconnectEq() {
+    if (!this._eqConnected) return;
+    this._safeDisconnect(this.input, this.eqHpf);
+    this._safeDisconnect(this.eqWet, this.eqOut);
+    this._eqConnected = false;
+  }
+
+  _connectComp() {
+    this._clearDisconnectTimer('comp');
+    if (this._compConnected) return false;
+    this.eqOut.connect(this.compNode);
+    this.compWet.connect(this.compOut);
+    this._compConnected = true;
+    return true;
+  }
+
+  _disconnectComp() {
+    if (!this._compConnected) return;
+    this._safeDisconnect(this.eqOut, this.compNode);
+    this._safeDisconnect(this.compWet, this.compOut);
+    this._compConnected = false;
+  }
+
+  _startTapeSources(isCass) {
+    const ctx = this.ctx;
+    const startAt = ctx.currentTime;
+
+    if (!this.wowOsc) {
+      this.wowOsc = ctx.createOscillator();
+      this.wowOsc.type = 'sine';
+      this.wowOsc.frequency.setValueAtTime(isCass ? 0.85 : 0.52, startAt);
+      this.wowOsc.connect(this.wowGain);
+      this.wowOsc.start(startAt);
+    }
+
+    if (!this.flutterOsc) {
+      this.flutterOsc = ctx.createOscillator();
+      this.flutterOsc.type = 'sine';
+      this.flutterOsc.frequency.setValueAtTime(isCass ? 7.4 : 5.6, startAt);
+      this.flutterOsc.connect(this.flutterGain);
+      this.flutterOsc.start(startAt);
+    }
+
+    if (!this.dropOsc) {
+      this.dropOsc = ctx.createOscillator();
+      this.dropOsc.type = 'triangle';
+      this.dropOsc.frequency.setValueAtTime(1.37, startAt);
+      this.dropOsc.connect(this.dropDepth);
+      this.dropOsc.start(startAt);
+    }
+
+    if (!this.hissSource) {
+      if (!this._hissBuffer) {
+        this._hissBuffer = createTapeHissBuffer(ctx, 4.0);
+      }
+      this.hissSource = ctx.createBufferSource();
+      this.hissSource.buffer = this._hissBuffer;
+      this.hissSource.loop = true;
+      this.hissSource.connect(this.hissHp);
+      this.hissSource.start(startAt);
+    }
+  }
+
+  _stopTapeSources() {
+    const stopNode = (node) => {
+      if (!node) return;
+      try {
+        node.stop();
+      } catch (_) {}
+      try {
+        node.disconnect();
+      } catch (_) {}
+    };
+    stopNode(this.wowOsc);
+    stopNode(this.flutterOsc);
+    stopNode(this.dropOsc);
+    stopNode(this.hissSource);
+    this.wowOsc = null;
+    this.flutterOsc = null;
+    this.dropOsc = null;
+    this.hissSource = null;
+  }
+
+  _connectTape(isCass) {
+    this._clearDisconnectTimer('tape');
+    if (this._tapeConnected) return false;
+    this._startTapeSources(isCass);
+    this.tapeIn.connect(this.tapeHp);
+    this.tapeWet.connect(this.tapeOut);
+    this._tapeConnected = true;
+    return true;
+  }
+
+  _disconnectTape() {
+    if (!this._tapeConnected) {
+      this._stopTapeSources();
+      return;
+    }
+    this._safeDisconnect(this.tapeIn, this.tapeHp);
+    this._safeDisconnect(this.tapeWet, this.tapeOut);
+    this._stopTapeSources();
+    this._tapeConnected = false;
+  }
+
+  _connectReverb(decaySec) {
+    this._clearDisconnectTimer('reverb');
+    this._ensureReverbIr(decaySec);
+    if (this._revConnected) return false;
+    this.tapeOut.connect(this.revPreDelay);
+    this.revPreDelay.connect(this.revConvolver);
     this.revWet.connect(this.output);
+    this._revConnected = true;
+    return true;
+  }
+
+  _disconnectReverb() {
+    if (!this._revConnected) return;
+    this._safeDisconnect(this.tapeOut, this.revPreDelay);
+    this._safeDisconnect(this.revPreDelay, this.revConvolver);
+    this._safeDisconnect(this.revWet, this.output);
+    this._revConnected = false;
   }
 
   _setParam(param, val, immediate = false) {
     const now = this.ctx.currentTime;
     if (immediate) {
+      if (typeof param.cancelScheduledValues === 'function') {
+        param.cancelScheduledValues(now);
+      }
       param.setValueAtTime(val, now);
     } else {
       param.setTargetAtTime(val, now, 0.015);
@@ -535,7 +739,7 @@ export class MasterFxRack {
    * Returns current compressor gain reduction in negative dB (0 when bypassed/idle).
    */
   getCompressorReduction() {
-    if (!this.state.comp.enabled || !this.compNode) return 0;
+    if (!this.state.comp.enabled || !this.compNode || !this._compConnected) return 0;
     const raw = this.compNode.reduction;
     const db = typeof raw === 'number' ? raw : raw?.value ?? 0;
     return Number.isFinite(db) ? Math.min(0, db) : 0;
@@ -547,92 +751,161 @@ export class MasterFxRack {
     const nyquistSafe = (this.ctx.sampleRate || 44100) * 0.48;
 
     // 1. 4-Band EQ + HPF/LPF
-    this._setParam(this.eqBypass.gain, eq.enabled ? 0 : 1, immediate);
-    this._setParam(this.eqWet.gain, eq.enabled ? 1 : 0, immediate);
-
-    const hpfFreq = eq.hpf <= 20.5 ? 10 : eq.hpf;
-    const lpfFreq = eq.lpf >= 19850 ? nyquistSafe : Math.min(eq.lpf, nyquistSafe);
-    this._setParam(this.eqHpf.frequency, hpfFreq, immediate);
-    this._setParam(this.eqLow.frequency, eq.lowFreq, immediate);
-    this._setParam(this.eqLow.gain, eq.enabled ? eq.lowGain : 0, immediate);
-    this._setParam(this.eqLowMid.frequency, eq.lowMidFreq, immediate);
-    this._setParam(this.eqLowMid.gain, eq.enabled ? eq.lowMidGain : 0, immediate);
-    this._setParam(this.eqHighMid.frequency, eq.highMidFreq, immediate);
-    this._setParam(this.eqHighMid.gain, eq.enabled ? eq.highMidGain : 0, immediate);
-    this._setParam(this.eqHigh.frequency, eq.highFreq, immediate);
-    this._setParam(this.eqHigh.gain, eq.enabled ? eq.highGain : 0, immediate);
-    this._setParam(this.eqLpf.frequency, lpfFreq, immediate);
+    if (eq.enabled) {
+      const freshlyConnected = this._connectEq();
+      const paramImmediate = immediate || freshlyConnected;
+      const hpfFreq = eq.hpf <= 20.5 ? 10 : eq.hpf;
+      const lpfFreq = eq.lpf >= 19850 ? nyquistSafe : Math.min(eq.lpf, nyquistSafe);
+      this._setParam(this.eqHpf.frequency, hpfFreq, paramImmediate);
+      this._setParam(this.eqLow.frequency, eq.lowFreq, paramImmediate);
+      this._setParam(this.eqLow.gain, eq.lowGain, paramImmediate);
+      this._setParam(this.eqLowMid.frequency, eq.lowMidFreq, paramImmediate);
+      this._setParam(this.eqLowMid.gain, eq.lowMidGain, paramImmediate);
+      this._setParam(this.eqHighMid.frequency, eq.highMidFreq, paramImmediate);
+      this._setParam(this.eqHighMid.gain, eq.highMidGain, paramImmediate);
+      this._setParam(this.eqHigh.frequency, eq.highFreq, paramImmediate);
+      this._setParam(this.eqHigh.gain, eq.highGain, paramImmediate);
+      this._setParam(this.eqLpf.frequency, lpfFreq, paramImmediate);
+      if (freshlyConnected && !immediate) {
+        this._setParam(this.eqBypass.gain, 1, true);
+        this._setParam(this.eqWet.gain, 0, true);
+      }
+      this._setParam(this.eqBypass.gain, 0, immediate);
+      this._setParam(this.eqWet.gain, 1, immediate);
+    } else {
+      const offImmediate = immediate || !this._eqConnected;
+      this._setParam(this.eqBypass.gain, 1, offImmediate);
+      this._setParam(this.eqWet.gain, 0, offImmediate);
+      if (this._eqConnected) {
+        this._scheduleDisconnect('eq', immediate, () => {
+          if (!this.state.eq.enabled) this._disconnectEq();
+        });
+      }
+    }
 
     // 2. Bus Compressor (100% Serial — NEVER mixed with dry so 6ms lookahead never flams!)
-    this._setParam(this.compNode.threshold, comp.threshold, immediate);
-    this._setParam(this.compNode.ratio, comp.ratio, immediate);
-    this._setParam(this.compNode.attack, comp.attack, immediate);
-    this._setParam(this.compNode.release, comp.release, immediate);
-    this._setParam(this.compMakeup.gain, Math.pow(10, comp.makeup / 20), immediate);
-    this._setParam(this.compBypass.gain, comp.enabled ? 0 : 1, immediate);
-    this._setParam(this.compWet.gain, comp.enabled ? 1 : 0, immediate);
+    if (comp.enabled) {
+      const freshlyConnected = this._connectComp();
+      const paramImmediate = immediate || freshlyConnected;
+      this._setParam(this.compNode.threshold, comp.threshold, paramImmediate);
+      this._setParam(this.compNode.ratio, comp.ratio, paramImmediate);
+      this._setParam(this.compNode.attack, comp.attack, paramImmediate);
+      this._setParam(this.compNode.release, comp.release, paramImmediate);
+      this._setParam(this.compMakeup.gain, Math.pow(10, comp.makeup / 20), paramImmediate);
+      if (freshlyConnected && !immediate) {
+        this._setParam(this.compBypass.gain, 1, true);
+        this._setParam(this.compWet.gain, 0, true);
+      }
+      this._setParam(this.compBypass.gain, 0, immediate);
+      this._setParam(this.compWet.gain, 1, immediate);
+    } else {
+      const offImmediate = immediate || !this._compConnected;
+      this._setParam(this.compBypass.gain, 1, offImmediate);
+      this._setParam(this.compWet.gain, 0, offImmediate);
+      if (this._compConnected) {
+        this._scheduleDisconnect('comp', immediate, () => {
+          if (!this.state.comp.enabled) this._disconnectComp();
+        });
+      }
+    }
 
     // 3. Tape Machine (Reel-to-Reel vs Cassette) — AFTER Compressor
     const isCass = tape.mode === 'cassette';
-    this._setParam(this.tapeDry.gain, tape.enabled ? 0 : 1, immediate);
-    this._setParam(this.tapeWet.gain, tape.enabled ? 1 : 0, immediate);
-
     if (tape.enabled) {
+      const freshlyConnected = this._connectTape(isCass);
+      const paramImmediate = immediate || freshlyConnected;
       this.tapeShaper.curve = getTapeSaturationCurve(tape.mode, tape.drive);
 
-      this._setParam(this.tapeHp.frequency, isCass ? 88 + tape.age * 70 : 28, immediate);
-      this._setParam(this.tapeBump.frequency, isCass ? 115 : 64, immediate);
+      this._setParam(this.tapeHp.frequency, isCass ? 88 + tape.age * 70 : 28, paramImmediate);
+      this._setParam(this.tapeBump.frequency, isCass ? 115 : 64, paramImmediate);
       this._setParam(
         this.tapeBump.gain,
         isCass ? 1.5 + tape.drive * 2.0 : 1.2 + tape.drive * 3.0,
-        immediate
+        paramImmediate
       );
-      this._setParam(this.tapeMid.gain, isCass ? 1.8 + tape.drive * 2.2 : -0.4, immediate);
+      this._setParam(this.tapeMid.gain, isCass ? 1.8 + tape.drive * 2.2 : -0.4, paramImmediate);
 
       const maxLp = isCass ? 10500 : 18500;
       const minLp = isCass ? 2600 : 5800;
       const lpFreq = Math.min(nyquistSafe, maxLp * Math.pow(minLp / maxLp, tape.age));
-      this._setParam(this.tapeLp.frequency, lpFreq, immediate);
+      this._setParam(this.tapeLp.frequency, lpFreq, paramImmediate);
 
-      this._setParam(this.wowOsc.frequency, isCass ? 0.85 : 0.52, immediate);
-      this._setParam(this.flutterOsc.frequency, isCass ? 7.4 : 5.6, immediate);
-      const wowDepth = tape.wow * (isCass ? 0.0044 : 0.0017);
-      const flutterDepth = tape.wow * (isCass ? 0.00072 : 0.00024);
-      this._setParam(this.wowGain.gain, wowDepth, immediate);
-      this._setParam(this.flutterGain.gain, flutterDepth, immediate);
+      const { wowDepth, flutterDepth, centerDelay } = computeTapeModParams(tape);
+      this._setParam(this.tapeDelay.delayTime, centerDelay, paramImmediate);
+      this._setParam(this.wowOsc.frequency, isCass ? 0.85 : 0.52, paramImmediate);
+      this._setParam(this.flutterOsc.frequency, isCass ? 7.4 : 5.6, paramImmediate);
+      this._setParam(this.wowGain.gain, wowDepth, paramImmediate);
+      this._setParam(this.flutterGain.gain, flutterDepth, paramImmediate);
 
       this._setParam(
         this.dropDepth.gain,
         isCass ? tape.wow * 0.065 + tape.age * 0.03 : 0,
-        immediate
+        paramImmediate
       );
 
-      this._setParam(this.hissHp.frequency, isCass ? 1900 : 4200, immediate);
-      this._setParam(this.hissLp.frequency, isCass ? 8500 : 15000, immediate);
+      this._setParam(this.hissHp.frequency, isCass ? 1900 : 4200, paramImmediate);
+      this._setParam(this.hissLp.frequency, isCass ? 8500 : 15000, paramImmediate);
       const hissLevel = tape.hiss * (isCass ? 0.052 : 0.022);
-      this._setParam(this.hissGain.gain, hissLevel, immediate);
+      this._setParam(this.hissGain.gain, hissLevel, paramImmediate);
+
+      if (freshlyConnected && !immediate) {
+        this._setParam(this.tapeDry.gain, 1, true);
+        this._setParam(this.tapeWet.gain, 0, true);
+      }
+      this._setParam(this.tapeDry.gain, 0, immediate);
+      this._setParam(this.tapeWet.gain, 1, immediate);
     } else {
-      this._setParam(this.wowGain.gain, 0, immediate);
-      this._setParam(this.flutterGain.gain, 0, immediate);
-      this._setParam(this.dropDepth.gain, 0, immediate);
-      this._setParam(this.hissGain.gain, 0, immediate);
+      const offImmediate = immediate || !this._tapeConnected;
+      this._setParam(this.tapeDry.gain, 1, offImmediate);
+      this._setParam(this.tapeWet.gain, 0, offImmediate);
+      this._setParam(this.wowGain.gain, 0, offImmediate);
+      this._setParam(this.flutterGain.gain, 0, offImmediate);
+      this._setParam(this.dropDepth.gain, 0, offImmediate);
+      this._setParam(this.hissGain.gain, 0, offImmediate);
+      if (offImmediate) {
+        this._setParam(this.tapeDelay.delayTime, 0, true);
+      }
+      if (this._tapeConnected) {
+        this._scheduleDisconnect('tape', immediate, () => {
+          if (!this.state.tape.enabled) {
+            this._disconnectTape();
+            this._setParam(this.tapeDelay.delayTime, 0, true);
+          }
+        });
+      }
     }
 
-    // 4. Hi-Fi Master Reverb
-    this._ensureReverbIr(reverb.decay);
-    if (reverb.enabled && reverb.mix > 0.004) {
-      this._setParam(this.revPreDelay.delayTime, reverb.preDelay, immediate);
-      this._setParam(this.revHpf.frequency, reverb.hpf <= 20.5 ? 10 : reverb.hpf, immediate);
-      const dampFreq = reverb.damp >= 19850 ? nyquistSafe : Math.min(reverb.damp, nyquistSafe);
-      this._setParam(this.revDamp.frequency, dampFreq, immediate);
-      // Preserve sparkling top air when DAMP is open; dial shelf back as DAMP darkens
-      const airOpen = Math.max(0, Math.min(1, (reverb.damp - 4500) / 11000));
-      this._setParam(this.revAir.gain, airOpen * 2.4, immediate);
-      this._setParam(this.revDry.gain, Math.cos(reverb.mix * Math.PI * 0.48), immediate);
-      this._setParam(this.revWet.gain, Math.sin(reverb.mix * Math.PI * 0.5) * 1.08, immediate);
+    // 4. Hi-Fi Master Reverb (lazy IR + disconnected when disabled)
+    if (reverb.enabled) {
+      const freshlyConnected = this._connectReverb(reverb.decay);
+      const paramImmediate = immediate || freshlyConnected;
+      if (reverb.mix > 0.004) {
+        this._setParam(this.revPreDelay.delayTime, reverb.preDelay, paramImmediate);
+        this._setParam(this.revHpf.frequency, reverb.hpf <= 20.5 ? 10 : reverb.hpf, paramImmediate);
+        const dampFreq = reverb.damp >= 19850 ? nyquistSafe : Math.min(reverb.damp, nyquistSafe);
+        this._setParam(this.revDamp.frequency, dampFreq, paramImmediate);
+        // Preserve sparkling top air when DAMP is open; dial shelf back as DAMP darkens
+        const airOpen = Math.max(0, Math.min(1, (reverb.damp - 4500) / 11000));
+        this._setParam(this.revAir.gain, airOpen * 2.4, paramImmediate);
+        if (freshlyConnected && !immediate) {
+          this._setParam(this.revDry.gain, 1, true);
+          this._setParam(this.revWet.gain, 0, true);
+        }
+        this._setParam(this.revDry.gain, Math.cos(reverb.mix * Math.PI * 0.48), immediate);
+        this._setParam(this.revWet.gain, Math.sin(reverb.mix * Math.PI * 0.5) * 1.08, immediate);
+      } else {
+        this._setParam(this.revDry.gain, 1, immediate);
+        this._setParam(this.revWet.gain, 0, immediate);
+      }
     } else {
-      this._setParam(this.revDry.gain, 1, immediate);
-      this._setParam(this.revWet.gain, 0, immediate);
+      const offImmediate = immediate || !this._revConnected;
+      this._setParam(this.revDry.gain, 1, offImmediate);
+      this._setParam(this.revWet.gain, 0, offImmediate);
+      if (this._revConnected) {
+        this._scheduleDisconnect('reverb', immediate, () => {
+          if (!this.state.reverb.enabled) this._disconnectReverb();
+        });
+      }
     }
   }
 }

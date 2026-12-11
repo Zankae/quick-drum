@@ -5,8 +5,12 @@
  */
 
 import { createEchoBus, schedulePadVoice } from './engine.js';
-import { attachOfflineMasterFx } from './master-fx.js';
+import { attachOfflineMasterFx, getMasterFxLatencySec } from './master-fx.js';
 import { createReverbImpulse } from './synth-drums.js';
+
+const LIMITER_LOOKAHEAD_SEC = 0.006;
+const MAX_WARMUP_CYCLES = 6;
+const MAX_WARMUP_SEC = 8.0;
 
 function writeString(view, offset, str) {
   for (let i = 0; i < str.length; i++) {
@@ -78,13 +82,59 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = 
     throw new Error('No loop to export');
   }
 
-  const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const OfflineCtx = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+  const sr = Number.isFinite(sampleRate) && sampleRate >= 8000 ? Math.round(sampleRate) : 44100;
   const loopDur = loopData.duration;
-  const loopSamples = Math.max(1, Math.round(loopDur * sampleRate));
-  // Render 2 full cycles + tiny safety pad, then extract Cycle 2 for seamless tail wraparound
-  const totalSamples = loopSamples * 2 + Math.round(sampleRate * 0.05);
+  const bpm = loopData.bpm || 116;
+  const loopSamples = Math.max(1, Math.round(loopDur * sr));
 
-  const offline = new OfflineCtx(2, totalSamples, sampleRate);
+  // Resolve buffers & inspect active pad FX tails before allocating offline buffer
+  const bufferMap = new Map();
+  for (let i = 0; i < pads.length; i++) {
+    const srcBuf = getPadBuffer(i);
+    if (!srcBuf) continue;
+    bufferMap.set(i, srcBuf);
+  }
+
+  let hasPadReverb = false;
+  let hasPadEcho = false;
+  const activePadIndices = new Set(loopData.events.map((ev) => ev.padIndex));
+  for (const idx of activePadIndices) {
+    const pad = pads[idx];
+    if (!pad || !bufferMap.has(idx)) continue;
+    if ((pad.reverb || 0) > 0.01) hasPadReverb = true;
+    if ((pad.echo || 0) > 0.01) hasPadEcho = true;
+  }
+
+  // Dynamically compute warmup cycles so long reverb/echo tails wrap seamlessly
+  let maxTailSec = 0;
+  if (fxState?.reverb?.enabled && (fxState.reverb.mix ?? 0.28) > 0.004) {
+    const revDecay = Math.max(0.12, Math.min(4.0, Number(fxState.reverb.decay) || 0.75));
+    const revPreDelay = Math.max(0, Math.min(0.1, Number(fxState.reverb.preDelay) || 0));
+    maxTailSec = Math.max(maxTailSec, revDecay * 1.25 + revPreDelay);
+  }
+  if (hasPadReverb) {
+    maxTailSec = Math.max(maxTailSec, 1.25);
+  }
+  if (hasPadEcho) {
+    const dottedEighth = Math.max(0.08, Math.min(1.5, (60 / bpm) * 0.75));
+    maxTailSec = Math.max(maxTailSec, Math.max(2.0, Math.min(4.0, dottedEighth * 5)));
+  }
+
+  const maxCyclesByTime = Math.max(1, Math.floor(MAX_WARMUP_SEC / loopDur));
+  const maxWarmupCycles = Math.min(MAX_WARMUP_CYCLES, maxCyclesByTime);
+  const neededWarmupCycles = maxTailSec > 0 ? Math.ceil(maxTailSec / loopDur) : 1;
+  const warmupCycles = Math.max(1, Math.min(maxWarmupCycles, neededWarmupCycles));
+  const totalCycles = warmupCycles + 1;
+
+  // Compensate for deterministic Web Audio lookahead/delay latency so beat 1 lands on sample 0
+  const latencySec = LIMITER_LOOKAHEAD_SEC + getMasterFxLatencySec(fxState);
+  const latencySamples = Math.round(latencySec * sr);
+  const warmupSamples = Math.round(warmupCycles * loopDur * sr);
+  const trailingPadSamples = Math.ceil((latencySec + 0.15) * sr);
+  const totalSamples = warmupSamples + loopSamples + trailingPadSamples;
+
+  const offline = new OfflineCtx(2, totalSamples, sr);
 
   const limiter = offline.createDynamicsCompressor();
   limiter.threshold.value = -2.0;
@@ -98,27 +148,23 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = 
   attachOfflineMasterFx(offline, masterInput, limiter, fxState);
   limiter.connect(offline.destination);
 
-  const reverbInput = offline.createGain();
-  reverbInput.gain.value = 0.85;
-  const convolver = offline.createConvolver();
-  convolver.buffer = createReverbImpulse(offline);
-  reverbInput.connect(convolver);
-  convolver.connect(masterInput);
-
-  const echoBus = createEchoBus(offline, masterInput, loopData.bpm || 116);
-
-  // Clone buffers into OfflineAudioContext-compatible AudioBuffers if sample rates differ
-  const bufferMap = new Map();
-  for (let i = 0; i < pads.length; i++) {
-    const srcBuf = getPadBuffer(i);
-    if (!srcBuf) continue;
-    bufferMap.set(i, srcBuf);
+  let reverbInput = null;
+  if (hasPadReverb) {
+    reverbInput = offline.createGain();
+    reverbInput.gain.value = 0.85;
+    const convolver = offline.createConvolver();
+    convolver.buffer = createReverbImpulse(offline);
+    reverbInput.connect(convolver);
+    convolver.connect(masterInput);
   }
+
+  const echoBus = hasPadEcho ? createEchoBus(offline, masterInput, bpm) : null;
+  const echoInput = echoBus ? echoBus.input : null;
 
   const chokeRegistry = new Map();
 
-  // Schedule Cycle 0 (seeds cymbal/reverb tails) and Cycle 1 (captured seamlessly)
-  for (let cycle = 0; cycle < 2; cycle++) {
+  // Schedule warmup cycles (seeds reverb/echo/cymbal tails) + final captured cycle
+  for (let cycle = 0; cycle < totalCycles; cycle++) {
     const baseTime = cycle * loopDur;
     for (const ev of loopData.events) {
       const pad = pads[ev.padIndex];
@@ -129,18 +175,23 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = 
         ctx: offline,
         masterInput,
         reverbInput,
-        echoInput: echoBus.input,
+        echoInput,
         pad,
         buffer: buf,
         startTime: baseTime + ev.time,
         velocity: ev.velocity,
         chokeRegistry,
+        holdDuration: ev.duration ?? null,
       });
     }
   }
 
   const rendered = await offline.startRendering();
-  const wavArrayBuffer = encodeWav16(rendered, loopSamples, loopSamples);
+  const extractStart = Math.max(
+    0,
+    Math.min(rendered.length - loopSamples, warmupSamples + latencySamples)
+  );
+  const wavArrayBuffer = encodeWav16(rendered, extractStart, loopSamples);
   return new Blob([wavArrayBuffer], { type: 'audio/wav' });
 }
 

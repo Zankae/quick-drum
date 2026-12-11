@@ -15,22 +15,84 @@ export class TimelineRenderer {
     this._width = 0;
     this._height = 0;
     this._dpr = 1;
+    this._themeCache = null;
+    this._resizeObserver = null;
 
     this._onResize = () => {
       this.resize();
       this.draw();
     };
     window.addEventListener('resize', this._onResize);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this._resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (entry && entry.contentRect) {
+          this._applySize(entry.contentRect.width, entry.contentRect.height);
+        } else {
+          this.resize();
+        }
+        this.draw();
+      });
+      this._resizeObserver.observe(this.canvas);
+    }
+
     this.resize();
+  }
+
+  invalidateTheme() {
+    this._themeCache = null;
+  }
+
+  _getThemeColors() {
+    const theme = document.documentElement.dataset.theme || 'dark';
+    if (this._themeCache && this._themeCache.theme === theme) {
+      return this._themeCache;
+    }
+
+    const styles = getComputedStyle(document.documentElement);
+    const gridColor = styles.getPropertyValue('--canvas-grid').trim() || 'rgba(255,255,255,0.06)';
+    const recColor = styles.getPropertyValue('--signal-rec').trim() || '#E0433E';
+    const overdubColor = styles.getPropertyValue('--signal-overdub').trim() || '#E8962E';
+    const playheadColor = styles.getPropertyValue('--canvas-playhead').trim() || '#ECEAE4';
+    const accentColor = styles.getPropertyValue('--accent').trim() || '#E86A33';
+
+    const colorMap = {};
+    for (const c of PAD_COLORS) {
+      colorMap[c.id] = styles.getPropertyValue(c.cssVar).trim() || accentColor;
+    }
+
+    this._themeCache = {
+      theme,
+      gridColor,
+      recColor,
+      overdubColor,
+      playheadColor,
+      accentColor,
+      colorMap,
+    };
+    return this._themeCache;
+  }
+
+  _applySize(width, height) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, width);
+    const h = Math.max(1, height);
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+
+    this._dpr = dpr;
+    this._width = w;
+    this._height = h;
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+    }
   }
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    this._dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this._width = Math.max(1, rect.width);
-    this._height = Math.max(1, rect.height);
-    this.canvas.width = Math.round(this._width * this._dpr);
-    this.canvas.height = Math.round(this._height * this._dpr);
+    this._applySize(rect.width, rect.height);
   }
 
   syncAnimation() {
@@ -75,22 +137,12 @@ export class TimelineRenderer {
     ctx.scale(this._dpr, this._dpr);
     ctx.clearRect(0, 0, w, h);
 
-    const styles = getComputedStyle(document.documentElement);
-    const gridColor = styles.getPropertyValue('--canvas-grid').trim() || 'rgba(255,255,255,0.06)';
-    const recColor = styles.getPropertyValue('--signal-rec').trim() || '#E0433E';
-    const overdubColor = styles.getPropertyValue('--signal-overdub').trim() || '#E8962E';
-    const playheadColor = styles.getPropertyValue('--canvas-playhead').trim() || '#ECEAE4';
-    const accentColor = styles.getPropertyValue('--accent').trim() || '#E86A33';
+    const { gridColor, recColor, overdubColor, playheadColor, accentColor, colorMap } =
+      this._getThemeColors();
 
     const state = this.looper.state;
     const { progress, elapsed, duration } = this.looper.getProgress();
     const pads = this.getPads();
-
-    // Resolve color map
-    const colorMap = {};
-    for (const c of PAD_COLORS) {
-      colorMap[c.id] = styles.getPropertyValue(c.cssVar).trim() || accentColor;
-    }
 
     // Subtle beat / division grid lines
     const beatDur = 60 / this.looper.bpm;

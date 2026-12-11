@@ -124,6 +124,8 @@ const KNOB_SPECS = [
   },
 ];
 
+const WAVEFORM_KNOB_KEYS = new Set(['attack', 'hold', 'decay', 'tune']);
+
 function valueToNorm(spec, val) {
   const clamped = Math.max(spec.min, Math.min(spec.max, val));
   const lin = (clamped - spec.min) / (spec.max - spec.min);
@@ -199,6 +201,7 @@ export class PadEditor {
     this._knobRefs = new Map();
     this._draggingHandle = null; // 'start' | 'end' | null
     this._peaksCache = new WeakMap();
+    this._themeCache = null;
     this._pendingPublicDelete = null;
     this._publishingId = null;
     this._selectedSoundCategory = 'All';
@@ -405,7 +408,7 @@ export class PadEditor {
       const now = performance.now();
       if (now - lastTapTime < 280) {
         lastTapTime = 0;
-        this._applyPadPatch({ [spec.key]: spec.defaultVal });
+        this._applyPadPatch({ [spec.key]: spec.defaultVal }, { knobKey: spec.key });
         this.onAuditionPad(this.padIndex);
         return;
       }
@@ -428,7 +431,9 @@ export class PadEditor {
       const sensitivity = e.shiftKey ? 340 : 175;
       const nextNorm = Math.max(0, Math.min(1, startNorm + dy / sensitivity));
       const nextVal = normToValue(spec, nextNorm);
-      this._applyPadPatch({ [spec.key]: nextVal });
+      const pad = this.getPad(this.padIndex);
+      if (pad && pad[spec.key] === nextVal) return;
+      this._applyPadPatch({ [spec.key]: nextVal }, { knobKey: spec.key });
     });
 
     const endDrag = (e) => {
@@ -450,12 +455,12 @@ export class PadEditor {
       if (e.key === 'ArrowUp' || e.key === 'ArrowRight') delta = 0.04;
       else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') delta = -0.04;
       else if (e.key === 'Backspace' || e.key === 'Delete') {
-        this._applyPadPatch({ [spec.key]: spec.defaultVal });
+        this._applyPadPatch({ [spec.key]: spec.defaultVal }, { knobKey: spec.key });
         return;
       } else return;
       e.preventDefault();
       const cur = valueToNorm(spec, pad[spec.key] ?? spec.defaultVal);
-      this._applyPadPatch({ [spec.key]: normToValue(spec, cur + delta) });
+      this._applyPadPatch({ [spec.key]: normToValue(spec, cur + delta) }, { knobKey: spec.key });
     });
   }
 
@@ -483,7 +488,7 @@ export class PadEditor {
 
     this.nameInput.addEventListener('input', () => {
       if (this.padIndex === null) return;
-      this._applyPadPatch({ name: this.nameInput.value.toUpperCase() });
+      this._applyPadPatch({ name: this.nameInput.value.toUpperCase() }, { redrawWave: false });
     });
 
     this.auditionBtn.addEventListener('click', () => {
@@ -549,20 +554,20 @@ export class PadEditor {
     this.gateBtn.addEventListener('click', () => {
       if (this.padIndex === null) return;
       const pad = this.getPad(this.padIndex);
-      this._applyPadPatch({ gate: !pad.gate });
+      this._applyPadPatch({ gate: !pad.gate }, { redrawWave: false });
     });
 
     for (const btn of this.chokeBtns) {
       btn.addEventListener('click', () => {
         if (this.padIndex === null) return;
-        this._applyPadPatch({ choke: btn.dataset.choke });
+        this._applyPadPatch({ choke: btn.dataset.choke }, { redrawWave: false });
       });
     }
 
     for (const btn of this.swatchBtns) {
       btn.addEventListener('click', () => {
         if (this.padIndex === null) return;
-        this._applyPadPatch({ color: btn.dataset.color });
+        this._applyPadPatch({ color: btn.dataset.color }, { redrawWave: false });
       });
     }
 
@@ -606,11 +611,15 @@ export class PadEditor {
       const norm = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
 
       if (this._draggingHandle === 'start') {
-        const clamped = Math.min(norm, (pad.trimEnd ?? 1) - 0.02);
-        this._applyPadPatch({ trimStart: Math.max(0, clamped) });
+        const clamped = Math.max(0, Math.min(norm, (pad.trimEnd ?? 1) - 0.02));
+        if (clamped !== pad.trimStart) {
+          this._applyPadPatch({ trimStart: clamped }, { trimOnly: true });
+        }
       } else if (this._draggingHandle === 'end') {
-        const clamped = Math.max(norm, (pad.trimStart || 0) + 0.02);
-        this._applyPadPatch({ trimEnd: Math.min(1, clamped) });
+        const clamped = Math.min(1, Math.max(norm, (pad.trimStart || 0) + 0.02));
+        if (clamped !== pad.trimEnd) {
+          this._applyPadPatch({ trimEnd: clamped }, { trimOnly: true });
+        }
       }
     });
 
@@ -682,9 +691,6 @@ export class PadEditor {
       ...entry,
       category: normalizeSoundCategory(entry.category, entry.name, entry.builtinId),
     }));
-
-    const matched = library.find((e) => this._isEntryMatchingPad(e, pad));
-    this.soundLabel.textContent = matched ? matched.name : 'Sounds';
 
     // Category filter pills (All + categories that contain sounds)
     const presentCats = SOUND_CATEGORIES.filter((cat) => library.some((e) => e.category === cat));
@@ -824,10 +830,18 @@ export class PadEditor {
       }
     }
 
+    this._syncSoundMenuSummary(pad, library);
+  }
+
+  _syncSoundMenuSummary(pad, library = null) {
+    const lib = library || this.getSoundLibrary();
+    const matched = lib.find((e) => this._isEntryMatchingPad(e, pad));
+    this.soundLabel.textContent = matched ? matched.name : 'Sounds';
+
     const padHasSound = pad && pad.sourceType !== 'empty';
     const alreadySavedExact =
       padHasSound &&
-      library.some(
+      lib.some(
         (e) =>
           this._isEntryMatchingPad(e, pad) &&
           e.name.trim().toLowerCase() === (pad.name || '').trim().toLowerCase()
@@ -838,10 +852,63 @@ export class PadEditor {
     this.clearPadBtn.disabled = !padHasSound;
   }
 
-  _applyPadPatch(patch) {
+  _updateKnobVisual(ref, val) {
+    const norm = valueToNorm(ref.spec, val);
+    const angle = -135 + norm * 270;
+
+    ref.pointer.style.transform = `rotate(${angle.toFixed(1)}deg)`;
+    ref.readout.textContent = ref.spec.format(val);
+    ref.dial.setAttribute('aria-valuenow', String(Number(val.toFixed(3))));
+
+    if (ref.spec.bipolar) {
+      ref.arcVal.setAttribute('d', describeArc(27, 27, 23, 0, angle));
+    } else {
+      ref.arcVal.setAttribute('d', describeArc(27, 27, 23, -135, angle));
+    }
+  }
+
+  _updateWaveMeta(pad, buf) {
+    if (buf && pad) {
+      const rate = Math.pow(2, (pad.tune || 0) / 12);
+      const durMs = Math.round((((pad.trimEnd ?? 1) - (pad.trimStart || 0)) * buf.duration * 1000) / rate);
+      this.waveMeta.textContent = durMs >= 1000 ? `${(durMs / 1000).toFixed(2)}s` : `${durMs}ms`;
+    } else {
+      this.waveMeta.textContent = '';
+    }
+  }
+
+  _applyPadPatch(patch, { knobKey = null, trimOnly = false, redrawWave = true, rebuildSoundMenu = false } = {}) {
     if (this.padIndex === null) return;
     this.onUpdatePad(this.padIndex, patch);
-    this.refresh();
+
+    if (knobKey) {
+      const ref = this._knobRefs.get(knobKey);
+      if (ref) {
+        const val = patch[knobKey] ?? ref.spec.defaultVal;
+        this._updateKnobVisual(ref, val);
+      }
+      if (knobKey === 'tune') {
+        const pad = this.getPad(this.padIndex);
+        const buf = this.getPadBuffer(this.padIndex);
+        this._updateWaveMeta(pad, buf);
+      }
+      if (redrawWave && WAVEFORM_KNOB_KEYS.has(knobKey)) {
+        this.drawWaveform();
+      }
+      return;
+    }
+
+    if (trimOnly) {
+      const pad = this.getPad(this.padIndex);
+      const buf = this.getPadBuffer(this.padIndex);
+      this._updateWaveMeta(pad, buf);
+      if (redrawWave) {
+        this.drawWaveform();
+      }
+      return;
+    }
+
+    this.refresh({ redrawWave, rebuildSoundMenu });
   }
 
   open(padIndex) {
@@ -862,7 +929,7 @@ export class PadEditor {
     this.backdropEl.setAttribute('aria-hidden', 'true');
   }
 
-  refresh() {
+  refresh({ redrawWave = true, rebuildSoundMenu = false } = {}) {
     if (this.padIndex === null) return;
     const pad = this.getPad(this.padIndex);
     if (!pad) return;
@@ -883,34 +950,21 @@ export class PadEditor {
       this.visTagEl.textContent = isPub ? 'PUBLIC' : 'PRIVATE';
     }
 
-    this._renderSoundMenu();
+    if (rebuildSoundMenu || this.soundPopover.classList.contains('is-open')) {
+      this._renderSoundMenu();
+    } else {
+      this._syncSoundMenuSummary(pad);
+    }
 
     const buf = this.getPadBuffer(this.padIndex);
     this.auditionBtn.disabled = !buf;
     this.waveEmpty.classList.toggle('is-hidden', Boolean(buf));
-    if (buf) {
-      const rate = Math.pow(2, (pad.tune || 0) / 12);
-      const durMs = Math.round(((pad.trimEnd - pad.trimStart) * buf.duration * 1000) / rate);
-      this.waveMeta.textContent = durMs >= 1000 ? `${(durMs / 1000).toFixed(2)}s` : `${durMs}ms`;
-    } else {
-      this.waveMeta.textContent = '';
-    }
+    this._updateWaveMeta(pad, buf);
 
     // Update rotary knobs
     for (const [key, ref] of this._knobRefs.entries()) {
       const val = pad[key] ?? ref.spec.defaultVal;
-      const norm = valueToNorm(ref.spec, val);
-      const angle = -135 + norm * 270;
-
-      ref.pointer.style.transform = `rotate(${angle.toFixed(1)}deg)`;
-      ref.readout.textContent = ref.spec.format(val);
-      ref.dial.setAttribute('aria-valuenow', String(Number(val.toFixed(3))));
-
-      if (ref.spec.bipolar) {
-        ref.arcVal.setAttribute('d', describeArc(27, 27, 23, 0, angle));
-      } else {
-        ref.arcVal.setAttribute('d', describeArc(27, 27, 23, -135, angle));
-      }
+      this._updateKnobVisual(ref, val);
     }
 
     // Utility toggles
@@ -925,7 +979,31 @@ export class PadEditor {
       btn.classList.toggle('is-active', (pad.color || 'amber') === btn.dataset.color);
     }
 
-    this.drawWaveform();
+    if (redrawWave) {
+      this.drawWaveform();
+    }
+  }
+
+  invalidateTheme() {
+    this._themeCache = null;
+  }
+
+  _getThemeColors() {
+    const theme = document.documentElement.dataset.theme || 'dark';
+    if (this._themeCache && this._themeCache.theme === theme) {
+      return this._themeCache;
+    }
+    const styles = getComputedStyle(document.documentElement);
+    this._themeCache = {
+      theme,
+      gridCol: styles.getPropertyValue('--canvas-grid').trim(),
+      waveCol: styles.getPropertyValue('--canvas-wave').trim(),
+      waveActiveCol: styles.getPropertyValue('--canvas-wave-active').trim(),
+      maskCol: styles.getPropertyValue('--canvas-trim-mask').trim(),
+      envCol: styles.getPropertyValue('--canvas-env').trim(),
+      envFill: styles.getPropertyValue('--canvas-env-fill').trim(),
+    };
+    return this._themeCache;
   }
 
   _getPeaks(buffer, buckets) {
@@ -963,21 +1041,19 @@ export class PadEditor {
     const h = Math.max(1, rect.height);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    this.waveCanvas.width = Math.round(w * dpr);
-    this.waveCanvas.height = Math.round(h * dpr);
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (this.waveCanvas.width !== targetW || this.waveCanvas.height !== targetH) {
+      this.waveCanvas.width = targetW;
+      this.waveCanvas.height = targetH;
+    }
 
     const ctx = this.waveCtx;
     ctx.save();
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
 
-    const styles = getComputedStyle(document.documentElement);
-    const gridCol = styles.getPropertyValue('--canvas-grid').trim();
-    const waveCol = styles.getPropertyValue('--canvas-wave').trim();
-    const waveActiveCol = styles.getPropertyValue('--canvas-wave-active').trim();
-    const maskCol = styles.getPropertyValue('--canvas-trim-mask').trim();
-    const envCol = styles.getPropertyValue('--canvas-env').trim();
-    const envFill = styles.getPropertyValue('--canvas-env-fill').trim();
+    const { gridCol, waveCol, waveActiveCol, maskCol, envCol, envFill } = this._getThemeColors();
 
     // Center axis hairline
     ctx.strokeStyle = gridCol;

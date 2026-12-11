@@ -124,6 +124,7 @@ export function schedulePadVoice({
   startTime,
   velocity = 1,
   chokeRegistry = null,
+  holdDuration = null,
 }) {
   if (!buffer || !pad) return null;
 
@@ -257,13 +258,15 @@ export function schedulePadVoice({
 
   source.start(when, offsetSec, Math.min(rawDurSec, effectiveStopSec * rate + 0.02));
 
-  let stopped = false;
+  let choked = false;
+  let releasedAt = Infinity;
   const handle = {
     source,
     chokeAt(t) {
-      if (stopped) return;
-      stopped = true;
       const cutTime = Math.max(t, ctx.currentTime);
+      if (choked || cutTime >= releasedAt) return;
+      choked = true;
+      releasedAt = cutTime;
       try {
         gateGain.gain.cancelScheduledValues(cutTime);
         gateGain.gain.setValueAtTime(Math.max(0.0001, gateGain.gain.value || 1), cutTime);
@@ -274,9 +277,10 @@ export function schedulePadVoice({
       }
     },
     releaseAt(t) {
-      if (stopped || !pad.gate) return;
-      stopped = true;
+      if (!pad.gate || choked) return;
       const relTime = Math.max(t, ctx.currentTime);
+      if (relTime >= releasedAt) return;
+      releasedAt = relTime;
       const relDur = 0.035;
       try {
         gateGain.gain.cancelScheduledValues(relTime);
@@ -300,6 +304,10 @@ export function schedulePadVoice({
         if (idx !== -1) arr.splice(idx, 1);
       }
     };
+  }
+
+  if (pad.gate && typeof holdDuration === 'number' && holdDuration > 0) {
+    handle.releaseAt(when + holdDuration);
   }
 
   return handle;
@@ -463,7 +471,8 @@ export class AudioEngine {
     });
   }
 
-  triggerPad(pad, buffer, time = null, velocity = 1) {
+  triggerPad(pad, buffer, time = null, velocity = 1, options = {}) {
+    const { fromLooper = false, holdDuration = null } = options || {};
     const ctx = this.ensureContext();
     if (ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
@@ -479,9 +488,10 @@ export class AudioEngine {
       startTime: when,
       velocity,
       chokeRegistry: this.chokeRegistry,
+      holdDuration,
     });
 
-    if (handle) {
+    if (handle && !fromLooper) {
       if (!this.activePadVoices.has(pad.index)) {
         this.activePadVoices.set(pad.index, []);
       }
@@ -489,6 +499,16 @@ export class AudioEngine {
       list.push(handle);
       // Trim list length gently
       if (list.length > 8) list.shift();
+
+      const prevOnEnded = handle.source.onended;
+      handle.source.onended = (ev) => {
+        if (typeof prevOnEnded === 'function') prevOnEnded.call(handle.source, ev);
+        const active = this.activePadVoices.get(pad.index);
+        if (active) {
+          const idx = active.indexOf(handle);
+          if (idx !== -1) active.splice(idx, 1);
+        }
+      };
     }
     return handle;
   }

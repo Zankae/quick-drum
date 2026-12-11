@@ -184,6 +184,9 @@ export class DrumSynthView {
     this.activeTemplateId = 'kick';
     this.patch = cloneSynthPatch(this.templates[0]);
     this.renderedBuffer = null;
+    this._renderDirty = false;
+    this._previewRafId = null;
+    this._themeCache = null;
     this._previewSource = null;
     this._oscRefs = [];
     this._driveRef = null;
@@ -271,10 +274,14 @@ export class DrumSynthView {
       driveCell,
       driveDial,
       () => this.patch.drive,
-      (val) => {
+      (val, isDragging) => {
         this.patch.drive = val;
         this._updateKnobVisual(this._driveRef, val);
-        this.rerenderPreview();
+        if (isDragging) {
+          this.scheduleRerenderPreview();
+        } else {
+          this.rerenderPreview();
+        }
       }
     );
 
@@ -371,11 +378,15 @@ export class DrumSynthView {
         cell,
         dial,
         () => this.patch.oscs[oscIdx][spec.key],
-        (val) => {
+        (val, isDragging) => {
           const osc = this.patch.oscs[oscIdx];
           osc[spec.key] = val;
           this._updateKnobVisual(ref, val);
-          this.rerenderPreview();
+          if (isDragging) {
+            this.scheduleRerenderPreview();
+          } else {
+            this.rerenderPreview();
+          }
         }
       );
 
@@ -402,7 +413,7 @@ export class DrumSynthView {
       const now = performance.now();
       if (now - lastTap < 280) {
         lastTap = 0;
-        setVal(spec.defaultVal);
+        setVal(spec.defaultVal, false);
         this.audition();
         return;
       }
@@ -426,7 +437,11 @@ export class DrumSynthView {
       if (Math.abs(dy) > 2) didMove = true;
       const sensitivity = e.shiftKey ? 320 : 155;
       const nextNorm = Math.max(0, Math.min(1, startNorm + dy / sensitivity));
-      setVal(normToValue(spec, nextNorm));
+      const nextVal = normToValue(spec, nextNorm);
+      const curVal = getVal() ?? spec.defaultVal;
+      if (nextVal !== curVal) {
+        setVal(nextVal, true);
+      }
     });
 
     const endDrag = (e) => {
@@ -447,13 +462,13 @@ export class DrumSynthView {
       if (e.key === 'ArrowUp' || e.key === 'ArrowRight') delta = 0.04;
       else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') delta = -0.04;
       else if (e.key === 'Backspace' || e.key === 'Delete') {
-        setVal(spec.defaultVal);
+        setVal(spec.defaultVal, false);
         this.audition();
         return;
       } else return;
       e.preventDefault();
       const cur = valueToNorm(spec, getVal() ?? spec.defaultVal);
-      setVal(normToValue(spec, cur + delta));
+      setVal(normToValue(spec, cur + delta), false);
       this.audition();
     });
   }
@@ -680,15 +695,16 @@ export class DrumSynthView {
       btn.className = `mini-pad${loaded ? ' is-occupied' : ''}`;
       btn.dataset.padIndex = String(i);
       btn.style.setProperty('--pad-led', `var(${colorSpec.cssVar})`);
-      btn.setAttribute('aria-label', loaded ? `Pad ${displayNum} ${pad.name}` : `Pad ${displayNum} empty`);
+      btn.setAttribute('aria-label', loaded ? `Pad ${displayNum} ${pad.name || ''}` : `Pad ${displayNum} empty`);
 
       btn.innerHTML = `
         <span class="mini-pad-top">
           <span class="mini-pad-num">${displayNum}</span>
           <span class="mini-pad-led"></span>
         </span>
-        <span class="mini-pad-name">${loaded ? pad.name || '' : ''}</span>
+        <span class="mini-pad-name"></span>
       `;
+      btn.querySelector('.mini-pad-name').textContent = loaded ? pad.name || '' : '';
 
       btn.addEventListener('click', async () => {
         if (loaded) {
@@ -720,27 +736,58 @@ export class DrumSynthView {
     this._isVisible = visible;
     if (visible) {
       this.rerenderPreview();
-      window.requestAnimationFrame(() => this.drawWaveform());
-    } else if (this._playheadRafId) {
-      window.cancelAnimationFrame(this._playheadRafId);
-      this._playheadRafId = null;
-      this._playheadProgress = null;
+      window.requestAnimationFrame(() => {
+        if (this._isVisible) this.drawWaveform();
+      });
+    } else {
+      if (this._previewRafId !== null) {
+        window.cancelAnimationFrame(this._previewRafId);
+        this._previewRafId = null;
+      }
+      if (this._playheadRafId) {
+        window.cancelAnimationFrame(this._playheadRafId);
+        this._playheadRafId = null;
+        this._playheadProgress = null;
+      }
     }
+  }
+
+  scheduleRerenderPreview() {
+    this._renderDirty = true;
+    if (this._previewRafId !== null) return;
+    this._previewRafId = window.requestAnimationFrame(() => {
+      this._previewRafId = null;
+      if (!this._renderDirty) return;
+      this.rerenderPreview();
+    });
   }
 
   ensureRenderedBuffer() {
     const ctx = this.engine.ensureContext();
-    if (!this.renderedBuffer) {
+    if (!this.renderedBuffer || this._renderDirty) {
+      if (this._previewRafId !== null) {
+        window.cancelAnimationFrame(this._previewRafId);
+        this._previewRafId = null;
+      }
       this.renderedBuffer = renderSynthPatch(ctx, this.patch);
+      this._renderDirty = false;
+      if (this._isVisible) {
+        this.drawWaveform();
+      }
     }
     return this.renderedBuffer;
   }
 
   rerenderPreview() {
+    if (this._previewRafId !== null) {
+      window.cancelAnimationFrame(this._previewRafId);
+      this._previewRafId = null;
+    }
     if (!this.engine.ctx) {
       this.engine.ensureContext();
     }
     this.renderedBuffer = renderSynthPatch(this.engine.ctx, this.patch);
+    this._renderDirty = false;
     if (this._isVisible) {
       this.drawWaveform();
     }
@@ -839,24 +886,44 @@ export class DrumSynthView {
     }
   }
 
+  invalidateTheme() {
+    this._themeCache = null;
+  }
+
+  _getThemeColors() {
+    const theme = document.documentElement.dataset.theme || 'dark';
+    if (this._themeCache && this._themeCache.theme === theme) {
+      return this._themeCache;
+    }
+    const styles = getComputedStyle(document.documentElement);
+    this._themeCache = {
+      theme,
+      gridCol: styles.getPropertyValue('--canvas-grid').trim(),
+      waveCol: styles.getPropertyValue('--canvas-wave-active').trim(),
+      accentCol: styles.getPropertyValue('--accent').trim(),
+    };
+    return this._themeCache;
+  }
+
   drawWaveform() {
     const rect = this.waveStage.getBoundingClientRect();
     const w = Math.max(1, rect.width);
     const h = Math.max(1, rect.height);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    this.waveCanvas.width = Math.round(w * dpr);
-    this.waveCanvas.height = Math.round(h * dpr);
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (this.waveCanvas.width !== targetW || this.waveCanvas.height !== targetH) {
+      this.waveCanvas.width = targetW;
+      this.waveCanvas.height = targetH;
+    }
 
     const ctx = this.waveCtx;
     ctx.save();
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
 
-    const styles = getComputedStyle(document.documentElement);
-    const gridCol = styles.getPropertyValue('--canvas-grid').trim();
-    const waveCol = styles.getPropertyValue('--canvas-wave-active').trim();
-    const accentCol = styles.getPropertyValue('--accent').trim();
+    const { gridCol, waveCol, accentCol } = this._getThemeColors();
 
     ctx.strokeStyle = gridCol;
     ctx.lineWidth = 1;

@@ -25,7 +25,7 @@ export class Looper {
     this.syncMode = 'free'; // 'free' (guitar pedal) | 'sync' (DAW bar snap)
     this.quantize = false;
 
-    this.events = []; // { id, padIndex, velocity, rawTime, takeId, recordedInCycle }
+    this.events = []; // { id, padIndex, velocity, rawTime, duration, takeId, recordedInCycle }
     this.loopDuration = 0; // seconds
     this.currentTakeId = 0;
     this._nextEventId = 1;
@@ -33,6 +33,7 @@ export class Looper {
     // Timing anchors (in AudioContext seconds)
     this.recordStartTime = 0;
     this.closingTargetDuration = 0;
+    this._closingPlaybackArmed = false;
     this.loopStartTime = 0; // Time when cycle 0 of current playback began
     this._lastScheduledAbs = 0;
 
@@ -48,7 +49,7 @@ export class Looper {
   }
 
   get hasLoop() {
-    return this.loopDuration > 0 && this.events.length > 0;
+    return this.state !== 'closing' && this.loopDuration > 0 && this.events.length > 0;
   }
 
   get canUndo() {
@@ -110,6 +111,7 @@ export class Looper {
           padIndex: ev.padIndex,
           velocity: ev.velocity,
           time: this.getEventOffset(ev),
+          duration: ev.duration ?? null,
         }))
         .sort((a, b) => a.time - b.time),
     };
@@ -122,7 +124,7 @@ export class Looper {
     this.bpm = clamped;
 
     // In SYNC mode, proportionally stretch existing loop like a DAW
-    if (this.syncMode === 'sync' && this.loopDuration > 0) {
+    if (this.syncMode === 'sync' && this.loopDuration > 0 && this.state !== 'closing') {
       const ratio = oldBpm / clamped;
       const now = this.engine.ctx ? this.engine.currentTime : 0;
 
@@ -134,6 +136,9 @@ export class Looper {
       this.loopDuration *= ratio;
       for (const ev of this.events) {
         ev.rawTime *= ratio;
+        if (typeof ev.duration === 'number') {
+          ev.duration *= ratio;
+        }
       }
 
       if (this.state === 'playing' || this.state === 'overdub') {
@@ -324,8 +329,11 @@ export class Looper {
           padIndex,
           velocity,
           rawTime: 0,
+          duration: null,
+          _liveStartTime: now,
           takeId: 0,
           recordedInCycle: 0,
+          _wrappedFromCycle: null,
         },
       ];
       if (this.metronomeEnabled) {
@@ -337,15 +345,35 @@ export class Looper {
     }
 
     if (this.state === 'recording' || this.state === 'closing') {
+      if (this.state === 'closing') {
+        const boundaryTime = this.recordStartTime + this.closingTargetDuration;
+        if (now >= boundaryTime) {
+          this._finalizeClosing(boundaryTime);
+          return;
+        }
+      }
       const rawTime = Math.max(0, now - this.recordStartTime);
-      this.events.push({
+      const ev = {
         id: this._nextEventId++,
         padIndex,
         velocity,
         rawTime,
+        duration: null,
+        _liveStartTime: now,
         takeId: 0,
         recordedInCycle: 0,
-      });
+        _wrappedFromCycle: null,
+      };
+      if (this.state === 'closing' && this._closingPlaybackArmed) {
+        if (this._didWrapToDownbeat(ev)) {
+          ev.recordedInCycle = 0;
+          ev._wrappedFromCycle = -1;
+        } else {
+          ev.recordedInCycle = -1;
+          ev._wrappedFromCycle = null;
+        }
+      }
+      this.events.push(ev);
       return;
     }
 
@@ -353,14 +381,37 @@ export class Looper {
       const elapsed = Math.max(0, now - this.loopStartTime);
       const currentCycle = Math.floor(elapsed / this.loopDuration);
       const offset = elapsed % this.loopDuration;
-      this.events.push({
+      const ev = {
         id: this._nextEventId++,
         padIndex,
         velocity,
         rawTime: offset,
+        duration: null,
+        _liveStartTime: now,
         takeId: this.currentTakeId,
         recordedInCycle: currentCycle,
-      });
+        _wrappedFromCycle: null,
+      };
+      if (this._didWrapToDownbeat(ev)) {
+        ev.recordedInCycle = currentCycle + 1;
+        ev._wrappedFromCycle = currentCycle;
+      }
+      this.events.push(ev);
+    }
+  }
+
+  /**
+   * Stamps hold duration on all open live-recorded hits for a pad (GATE mode).
+   */
+  releaseLiveHit(padIndex) {
+    if (!this.engine.ctx || !this.events.length) return;
+    const now = this.engine.currentTime;
+    for (let i = this.events.length - 1; i >= 0; i--) {
+      const ev = this.events[i];
+      if (ev.padIndex === padIndex && typeof ev._liveStartTime === 'number') {
+        ev.duration = Math.max(0.012, now - ev._liveStartTime);
+        ev._liveStartTime = null;
+      }
     }
   }
 
@@ -393,6 +444,7 @@ export class Looper {
     this.loopDuration = 0;
     this.currentTakeId = 0;
     this.closingTargetDuration = 0;
+    this._closingPlaybackArmed = false;
     this._metroRunning = false;
     this._stopTimer();
     this._emit();
@@ -402,16 +454,93 @@ export class Looper {
   // Internal Scheduling & Loop Boundary Logic
   // =========================================================================
 
+  _didWrapToDownbeat(ev) {
+    return (
+      this.quantize &&
+      this.loopDuration > 0 &&
+      ev.rawTime > this.loopDuration * 0.5 &&
+      this.getEventOffset(ev) < 0.002
+    );
+  }
+
+  _shouldSkipEventInCycle(ev, cycle, offset) {
+    // Event wrapped forward across the barline to 0 when recorded under Quantize
+    if (ev._wrappedFromCycle !== null && ev._wrappedFromCycle !== undefined) {
+      if (cycle === ev.recordedInCycle) {
+        // Suppress the wrapped downbeat in (c + 1) only while still quantized near 0;
+        // if Quantize was turned OFF later, let it play at its true rawTime near loop end.
+        return offset < this.loopDuration * 0.5;
+      }
+      if (cycle === ev._wrappedFromCycle) {
+        return true;
+      }
+      return false;
+    }
+
+    if (ev.recordedInCycle === cycle) {
+      return true;
+    }
+
+    // Recorded near end of cycle c with Quantize OFF, then Quantize toggled ON before c + 1
+    if (
+      ev.recordedInCycle >= 0 &&
+      cycle === ev.recordedInCycle + 1 &&
+      ev.rawTime > this.loopDuration * 0.5 &&
+      offset < 0.002
+    ) {
+      return true;
+    }
+
+    return false;
+  }
+
+  _armClosingPlayback(boundaryTime) {
+    if (this._closingPlaybackArmed) return;
+    this.loopDuration = this.closingTargetDuration;
+    this.loopStartTime = boundaryTime;
+    this._lastScheduledAbs = boundaryTime - 0.0005;
+    this._metroLastLoopBeatAbs = -1;
+    this._metroRunning = false;
+    this._closingPlaybackArmed = true;
+    for (const ev of this.events) {
+      if (ev.rawTime >= this.loopDuration) {
+        ev.rawTime = ev.rawTime % this.loopDuration;
+      }
+      if (this._didWrapToDownbeat(ev)) {
+        ev.recordedInCycle = 0;
+        ev._wrappedFromCycle = -1;
+      } else {
+        ev.recordedInCycle = -1;
+        ev._wrappedFromCycle = null;
+      }
+    }
+  }
+
+  _finalizeClosing(boundaryTime) {
+    this._armClosingPlayback(boundaryTime);
+    this.closingTargetDuration = 0;
+    this._closingPlaybackArmed = false;
+    this.state = 'playing';
+    this._emit();
+  }
+
   _closeInitialLoop(now, rawDur) {
     this._metroRunning = false;
+    this._closingPlaybackArmed = false;
 
     if (this.syncMode === 'free') {
       this.loopDuration = rawDur;
-      // Clear recordedInCycle flag for cycle 1+ playback
+      // Clear recordedInCycle flag for cycle 0+ playback (preserving quantized downbeat wrap)
       for (const ev of this.events) {
-        ev.recordedInCycle = -1;
+        if (this._didWrapToDownbeat(ev)) {
+          ev.recordedInCycle = 0;
+          ev._wrappedFromCycle = -1;
+        } else {
+          ev.recordedInCycle = -1;
+          ev._wrappedFromCycle = null;
+        }
       }
-      this._startPlayback(now, 'playing');
+      this._startPlayback(now, 'playing', true);
       return;
     }
 
@@ -428,8 +557,10 @@ export class Looper {
     if (targetDur > rawDur + 0.035) {
       // Wait cleanly for the end of the bar so downbeat wraps right on time
       this.closingTargetDuration = targetDur;
+      this._closingPlaybackArmed = false;
       this.state = 'closing';
       this._ensureTimer();
+      this._tickScheduler();
       this._emit();
       return;
     }
@@ -444,8 +575,13 @@ export class Looper {
       if (ev.rawTime >= targetDur) {
         ev.rawTime = ev.rawTime % targetDur;
         ev.recordedInCycle = 0; // Already played live during cycle 0 of playback
+        ev._wrappedFromCycle = null;
+      } else if (this._didWrapToDownbeat(ev)) {
+        ev.recordedInCycle = 0;
+        ev._wrappedFromCycle = -1;
       } else {
         ev.recordedInCycle = -1;
+        ev._wrappedFromCycle = null;
       }
     }
 
@@ -456,10 +592,10 @@ export class Looper {
     // If user closed slightly past t=0 (within 120ms), immediately fire t=0 events so beat 1 isn't missed
     if (overshoot > 0.004 && overshoot < 0.12) {
       for (const ev of this.events) {
-        if (ev.recordedInCycle === 0) continue;
         const off = this.getEventOffset(ev);
+        if (this._shouldSkipEventInCycle(ev, 0, off)) continue;
         if (off <= overshoot) {
-          this.onTriggerPad(ev.padIndex, now, ev.velocity, true);
+          this.onTriggerPad(ev.padIndex, now, ev.velocity, true, ev.duration ?? null);
         }
       }
       this._lastScheduledAbs = now;
@@ -472,13 +608,17 @@ export class Looper {
     this._emit();
   }
 
-  _startPlayback(startTime, targetState = 'playing') {
+  _startPlayback(startTime, targetState = 'playing', preserveCycleSuppression = false) {
     this.state = targetState;
     this.loopStartTime = startTime;
     this._lastScheduledAbs = startTime - 0.0005;
     this._metroLastLoopBeatAbs = -1;
-    for (const ev of this.events) {
-      ev.recordedInCycle = -1;
+    this._closingPlaybackArmed = false;
+    if (!preserveCycleSuppression) {
+      for (const ev of this.events) {
+        ev.recordedInCycle = -1;
+        ev._wrappedFromCycle = null;
+      }
     }
     this._ensureTimer();
     this._tickScheduler();
@@ -522,34 +662,30 @@ export class Looper {
     const now = this.engine.currentTime;
     const horizon = now + this._lookaheadSec;
 
-    // 1. Handle SYNC bar-closing transition
+    // 1. Handle SYNC bar-closing transition without dropping final lookahead pickup hits
     if (this.state === 'closing') {
       const boundaryTime = this.recordStartTime + this.closingTargetDuration;
-      if (horizon >= boundaryTime) {
-        this.loopDuration = this.closingTargetDuration;
-        this.closingTargetDuration = 0;
-        this._metroRunning = false;
-        for (const ev of this.events) {
-          if (ev.rawTime >= this.loopDuration) {
-            ev.rawTime = ev.rawTime % this.loopDuration;
-          }
-          ev.recordedInCycle = -1;
-        }
-        this.state = 'playing';
-        this.loopStartTime = boundaryTime;
-        this._lastScheduledAbs = boundaryTime - 0.0005;
-        this._metroLastLoopBeatAbs = -1;
-        this._emit();
+      if (!this._closingPlaybackArmed && horizon >= boundaryTime) {
+        this._armClosingPlayback(boundaryTime);
+      }
+      if (now >= boundaryTime) {
+        this._finalizeClosing(boundaryTime);
       }
     }
 
     // 2. Standalone metronome (idle play, armed, recording, closing)
     if (this._metroRunning && this.metronomeEnabled) {
       const beatDur = 60 / this.bpm;
+      const minBeatTime = now - 0.03;
+      // Fast-forward in O(1) if timer was throttled/backgrounded
+      const firstRelevantIndex = Math.floor((minBeatTime - this._metroOrigin) / beatDur);
+      if (firstRelevantIndex > this._metroNextBeatIndex) {
+        this._metroNextBeatIndex = firstRelevantIndex;
+      }
       while (true) {
         const beatTime = this._metroOrigin + this._metroNextBeatIndex * beatDur;
         if (beatTime > horizon) break;
-        if (beatTime >= now - 0.03) {
+        if (beatTime >= minBeatTime) {
           const isDownbeat = this._metroNextBeatIndex % 4 === 0;
           this.engine.scheduleMetronomeClick(beatTime, isDownbeat);
           this._scheduleVisualMetronomeTick(beatTime, isDownbeat);
@@ -559,9 +695,20 @@ export class Looper {
     }
 
     // 3. Loop event playback & loop-locked metronome
-    if ((this.state === 'playing' || this.state === 'overdub') && this.loopDuration > 0) {
-      const winStart = this._lastScheduledAbs;
+    if (
+      (this.state === 'playing' ||
+        this.state === 'overdub' ||
+        (this.state === 'closing' && this._closingPlaybackArmed)) &&
+      this.loopDuration > 0
+    ) {
+      let winStart = this._lastScheduledAbs;
       const winEnd = horizon;
+
+      // Guard against tab-switch / Safari sleep bursts: skip stale missed cycles cleanly
+      if (now - winStart > 0.25) {
+        winStart = Math.max(this.loopStartTime - 0.0005, now - 0.04);
+        this._lastScheduledAbs = winStart;
+      }
 
       if (winEnd > winStart) {
         const startRel = Math.max(0, winStart - this.loopStartTime);
@@ -574,12 +721,12 @@ export class Looper {
 
           for (let i = 0; i < this.events.length; i++) {
             const ev = this.events[i];
-            if (ev.recordedInCycle === cycle) continue;
             const offset = this.getEventOffset(ev);
+            if (this._shouldSkipEventInCycle(ev, cycle, offset)) continue;
             const evAbs = cycleOrigin + offset;
 
             if (evAbs > winStart && evAbs <= winEnd) {
-              this.onTriggerPad(ev.padIndex, evAbs, ev.velocity, true);
+              this.onTriggerPad(ev.padIndex, evAbs, ev.velocity, true, ev.duration ?? null);
             }
           }
         }

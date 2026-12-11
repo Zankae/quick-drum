@@ -176,7 +176,7 @@ export async function fetchPublicSoundList(config = loadSyncConfig()) {
     }
   }
 
-  const res = await fetch(`./sounds/manifest.json?v=${Date.now()}`, {
+  const res = await fetch('./sounds/manifest.json', {
     cache: 'no-store',
   });
   if (!res.ok) {
@@ -184,6 +184,32 @@ export async function fetchPublicSoundList(config = loadSyncConfig()) {
   }
   const manifest = await res.json();
   return normalizePublicEntries(manifest?.sounds || []);
+}
+
+function isSafeSoundFilePath(filePath) {
+  if (typeof filePath !== 'string' || !filePath) return false;
+  if (/[\\\0?#]/.test(filePath)) return false;
+  if (!filePath.startsWith('sounds/')) return false;
+  const segments = filePath.split('/');
+  if (segments.length < 2) return false;
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..') return false;
+    try {
+      const decoded = decodeURIComponent(seg);
+      if (
+        !decoded ||
+        decoded === '.' ||
+        decoded === '..' ||
+        decoded.includes('/') ||
+        decoded.includes('\\')
+      ) {
+        return false;
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function normalizePublicEntries(list) {
@@ -216,6 +242,9 @@ function normalizePublicEntries(list) {
 export async function fetchPublicSoundBytes(entry, config = loadSyncConfig()) {
   if (!entry || !entry.file) {
     throw new Error('Missing sound file path');
+  }
+  if (!isSafeSoundFilePath(entry.file)) {
+    throw new Error('Invalid sound file path');
   }
 
   // 1. Try static GitHub Pages asset
@@ -387,7 +416,7 @@ export async function deletePublicSoundFromGitHub({ config, entry }) {
   }
 
   // 2. Delete the .wav file from repo
-  if (entry.file) {
+  if (entry.file && isSafeSoundFilePath(entry.file)) {
     try {
       const { owner, name } = parseRepo(config.repo);
       const branch = encodeURIComponent(config.branch || 'main');
@@ -480,7 +509,7 @@ export async function fetchPublicPresetList(config = loadSyncConfig()) {
     }
   }
 
-  const res = await fetch(`./presets/manifest.json?v=${Date.now()}`, {
+  const res = await fetch('./presets/manifest.json', {
     cache: 'no-store',
   });
   if (!res.ok) {

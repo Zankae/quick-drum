@@ -348,24 +348,92 @@ export class MasterFxView {
     this._grRafId = null;
     this._grPollId = null;
     this._lastGrFrameTime = 0;
+    this._grWidth = 0;
+    this._grHeight = 0;
+    this._grDpr = 1;
+    this._grResizeObserver = null;
+    this._themeCache = null;
 
     this._buildDOM();
     this.syncUI();
 
+    if (this.grStageEl && typeof ResizeObserver !== 'undefined') {
+      this._grResizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (entry && entry.contentRect) {
+          this._applyGrSize(entry.contentRect.width, entry.contentRect.height);
+        } else {
+          this._measureGrStage();
+        }
+        if (this._isVisible) this._drawGrGraph();
+      });
+      this._grResizeObserver.observe(this.grStageEl);
+    }
+
     window.addEventListener('resize', () => {
-      if (this._isVisible) this._drawGrGraph();
+      if (this._isVisible) {
+        this._measureGrStage();
+        this._drawGrGraph();
+      }
     });
+  }
+
+  invalidateTheme() {
+    this._themeCache = null;
+  }
+
+  _getThemeColors() {
+    const theme = document.documentElement.dataset.theme || 'dark';
+    if (this._themeCache && this._themeCache.theme === theme) {
+      return this._themeCache;
+    }
+    const styles = getComputedStyle(document.documentElement);
+    this._themeCache = {
+      theme,
+      gridCol: styles.getPropertyValue('--canvas-grid').trim() || 'rgba(255,255,255,0.08)',
+      mutedCol: styles.getPropertyValue('--ink-muted').trim() || '#6c6f75',
+      accentCol: styles.getPropertyValue('--accent').trim() || '#E06D3B',
+      isLight: theme === 'light',
+    };
+    return this._themeCache;
+  }
+
+  _applyGrSize(width, height) {
+    if (!this.grCanvas) return;
+    const w = Math.max(0, width);
+    const h = Math.max(0, height);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    this._grWidth = w;
+    this._grHeight = h;
+    this._grDpr = dpr;
+    if (w <= 0 || h <= 0) return;
+
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (this.grCanvas.width !== targetW || this.grCanvas.height !== targetH) {
+      this.grCanvas.width = targetW;
+      this.grCanvas.height = targetH;
+    }
+  }
+
+  _measureGrStage() {
+    if (!this.grStageEl) return;
+    const rect = this.grStageEl.getBoundingClientRect();
+    this._applyGrSize(rect.width, rect.height);
   }
 
   setState(nextState) {
     this.state = cloneMasterFx(nextState);
     this.syncUI();
+    this._syncGrMeterState();
   }
 
   setVisible(visible) {
     this._isVisible = Boolean(visible);
     if (this._isVisible) {
-      this._startGrMeter();
+      this._measureGrStage();
+      this._syncGrMeterState();
     } else {
       this._stopGrMeter();
     }
@@ -373,6 +441,9 @@ export class MasterFxView {
 
   redrawMeter() {
     if (this._isVisible) {
+      if (this._grWidth <= 1 || this._grHeight <= 1) {
+        this._measureGrStage();
+      }
       this._drawGrGraph();
     }
   }
@@ -441,6 +512,9 @@ export class MasterFxView {
       powerBtn.addEventListener('click', () => {
         this.state[mod.id].enabled = !this.state[mod.id].enabled;
         this._syncModule(mod.id);
+        if (mod.id === 'comp') {
+          this._syncGrMeterState();
+        }
         this.onChange(this.state);
       });
 
@@ -501,11 +575,15 @@ export class MasterFxView {
 
     const commitVal = (nextVal) => {
       const modState = this.state[modId];
+      const wasEnabled = Boolean(modState.enabled);
       modState[spec.key] = nextVal;
       if (!modState.enabled) {
         modState.enabled = true;
       }
       this._syncModule(modId);
+      if (modId === 'comp' && !wasEnabled) {
+        this._syncGrMeterState();
+      }
       this.onChange(this.state);
     };
 
@@ -568,18 +646,56 @@ export class MasterFxView {
   // Continuous Right-to-Left Scrolling Gain Reduction (GR) Graph
   // =========================================================================
 
+  _hasNonZeroGrHistory() {
+    for (let i = 0; i < GR_HISTORY_LEN; i++) {
+      if (this._grHistory[i] < -0.01) return true;
+    }
+    return false;
+  }
+
+  _syncGrPolling() {
+    const shouldPoll = Boolean(this._isVisible && this.state.comp && this.state.comp.enabled);
+    if (shouldPoll) {
+      if (!this._grPollId) {
+        this._frameMinDb = 0;
+        // Sample compressor .reduction at ~125 Hz so ultra-fast drum transient dips are never missed
+        this._grPollId = window.setInterval(() => {
+          const db = this.state.comp.enabled ? this.getCompressorReduction() : 0;
+          if (db < this._frameMinDb) {
+            this._frameMinDb = db;
+          }
+        }, 8);
+      }
+    } else if (this._grPollId) {
+      window.clearInterval(this._grPollId);
+      this._grPollId = null;
+      this._frameMinDb = 0;
+    }
+  }
+
+  _syncGrMeterState() {
+    this._syncGrPolling();
+    if (!this._isVisible) {
+      this._stopGrMeter();
+      return;
+    }
+
+    if (this.state.comp.enabled || this._displayPeakDb < 0 || this._hasNonZeroGrHistory()) {
+      this._startGrMeter();
+    } else {
+      if (this._grRafId) {
+        window.cancelAnimationFrame(this._grRafId);
+        this._grRafId = null;
+      }
+      this._drawGrGraph();
+    }
+  }
+
   _startGrMeter() {
+    this._syncGrPolling();
     if (this._grRafId) return;
     this._frameMinDb = 0;
     this._lastGrFrameTime = performance.now();
-
-    // Sample compressor .reduction at ~120 Hz so ultra-fast drum transient dips are never missed
-    this._grPollId = window.setInterval(() => {
-      const db = this.state.comp.enabled ? this.getCompressorReduction() : 0;
-      if (db < this._frameMinDb) {
-        this._frameMinDb = db;
-      }
-    }, 8);
 
     const step = (now) => {
       if (!this._isVisible) {
@@ -619,6 +735,12 @@ export class MasterFxView {
       }
 
       this._drawGrGraph();
+
+      if (!this.state.comp.enabled && this._displayPeakDb === 0 && !this._hasNonZeroGrHistory()) {
+        this._grRafId = null;
+        return;
+      }
+
       this._grRafId = window.requestAnimationFrame(step);
     };
 
@@ -638,10 +760,14 @@ export class MasterFxView {
 
   _drawGrGraph() {
     if (!this.grStageEl || !this.grCanvas || !this.grCtx) return;
-    const rect = this.grStageEl.getBoundingClientRect();
-    const w = Math.max(1, rect.width);
-    const h = Math.max(1, rect.height);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (this._grWidth <= 1 || this._grHeight <= 1) {
+      this._measureGrStage();
+      if (this._grWidth <= 1 || this._grHeight <= 1) return;
+    }
+
+    const w = this._grWidth;
+    const h = this._grHeight;
+    const dpr = this._grDpr;
 
     const targetW = Math.round(w * dpr);
     const targetH = Math.round(h * dpr);
@@ -655,11 +781,7 @@ export class MasterFxView {
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
 
-    const styles = getComputedStyle(document.documentElement);
-    const gridCol = styles.getPropertyValue('--canvas-grid').trim() || 'rgba(255,255,255,0.08)';
-    const mutedCol = styles.getPropertyValue('--ink-muted').trim() || '#6c6f75';
-    const accentCol = styles.getPropertyValue('--accent').trim() || '#E06D3B';
-    const isLight = document.documentElement.dataset.theme === 'light';
+    const { gridCol, mutedCol, accentCol, isLight } = this._getThemeColors();
 
     const padTop = 7;
     const padBottom = 6;

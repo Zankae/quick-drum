@@ -76,6 +76,24 @@ export async function loadSampleBlob(id) {
   }
 }
 
+export async function deleteSampleBlob(id) {
+  try {
+    await runTx(STORE_SAMPLES, 'readwrite', (s) => s.delete(id));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+export async function listSampleKeys() {
+  try {
+    const keys = await runTx(STORE_SAMPLES, 'readonly', (s) => s.getAllKeys());
+    return Array.isArray(keys) ? keys : [];
+  } catch (_) {
+    return [];
+  }
+}
+
 export async function listUserPresets() {
   try {
     const all = await runTx(STORE_PRESETS, 'readonly', (s) => s.getAll());
