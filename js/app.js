@@ -55,6 +55,7 @@ const THEME_STORAGE_KEY = 'quick-drum-theme';
 const HOLD_DELAY_MS = 180;
 const HOLD_DRAG_UNLOCK_MS = 1000;
 const HOLD_EDIT_MS = 2000;
+const FX_HOLD_BYPASS_MS = 450;
 const HOLD_CIRCUMFERENCE = 113.1; // 2 * PI * 18
 const PERSIST_DEBOUNCE_MS = 250;
 
@@ -138,8 +139,16 @@ class QuickDrumApp {
   _cacheDOM() {
     this.appShell = document.getElementById('app-shell');
     this.navPadsBtn = document.getElementById('nav-pads-btn');
+    this.navPadDots = Array.from(this.navPadsBtn.querySelectorAll('.brand-mark span'));
     this.navSynthBtn = document.getElementById('nav-synth-btn');
     this.navFxBtn = document.getElementById('nav-fx-btn');
+    this.navFxDots = {
+      eq: this.navFxBtn.querySelector('[data-fx-dot="eq"]'),
+      comp: this.navFxBtn.querySelector('[data-fx-dot="comp"]'),
+      tape: this.navFxBtn.querySelector('[data-fx-dot="tape"]'),
+      reverb: this.navFxBtn.querySelector('[data-fx-dot="reverb"]'),
+    };
+    this.fxBypassBtn = document.getElementById('fx-bypass-btn');
     this.padsViewEl = document.getElementById('pads-view');
     this.synthViewEl = document.getElementById('synth-view');
     this.fxViewEl = document.getElementById('fx-view');
@@ -882,6 +891,9 @@ class QuickDrumApp {
 
     const loaded = pad.sourceType !== 'empty';
     el.classList.toggle('is-loaded', loaded);
+    if (this.navPadDots && this.navPadDots[index]) {
+      this.navPadDots[index].classList.toggle('is-loaded', loaded);
+    }
 
     const colorSpec = PAD_COLORS.find((c) => c.id === pad.color) || PAD_COLORS[0];
     el.style.setProperty('--pad-led', `var(${colorSpec.cssVar})`);
@@ -1887,16 +1899,45 @@ class QuickDrumApp {
         this.masterFxState = cloneMasterFx(nextState);
         this.engine.setMasterFx(this.masterFxState);
         this._updateFxNavIndicator();
-        this._persistMasterFx();
+        this._persistMasterFx({ markDirty: true });
       },
     });
     this._updateFxNavIndicator();
   }
 
+  toggleMasterFxBypass() {
+    this.engine.unlock();
+    const nextBypassed = !Boolean(this.masterFxState.bypassed);
+    this.masterFxState = cloneMasterFx({
+      ...this.masterFxState,
+      bypassed: nextBypassed,
+    });
+    this.engine.setMasterFx(this.masterFxState);
+    if (this.fxView) this.fxView.setState(this.masterFxState);
+    this._updateFxNavIndicator();
+    this._persistMasterFx({ markDirty: true, immediate: true });
+    this._showStatus(nextBypassed ? 'FX BYPASSED' : 'FX ACTIVE');
+  }
+
   _updateFxNavIndicator() {
     if (!this.navFxBtn || !this.masterFxState) return;
-    const anyActive = Object.values(this.masterFxState).some((m) => m && m.enabled);
-    this.navFxBtn.classList.toggle('has-active-fx', anyActive);
+    const bypassed = Boolean(this.masterFxState.bypassed);
+    this.navFxBtn.classList.toggle('is-bypassed', bypassed);
+
+    if (this.navFxDots) {
+      for (const modId of ['eq', 'comp', 'tape', 'reverb']) {
+        const dotEl = this.navFxDots[modId];
+        if (!dotEl) continue;
+        const lit = !bypassed && Boolean(this.masterFxState[modId]?.enabled);
+        dotEl.classList.toggle('is-on', lit);
+      }
+    }
+
+    if (this.fxBypassBtn) {
+      this.fxBypassBtn.classList.toggle('is-bypassed', bypassed);
+      this.fxBypassBtn.textContent = bypassed ? 'BYPASSED' : 'BYPASS';
+      this.fxBypassBtn.setAttribute('aria-pressed', String(bypassed));
+    }
   }
 
   async _storeSynthesizedSample(audioBuffer, name, { arrayBuffer = null, sha256 = null } = {}) {
@@ -2034,6 +2075,7 @@ class QuickDrumApp {
       visibility: 'private',
       origin: 'local',
       builtin: false,
+      masterFx: cloneMasterFx(p.masterFx),
     }));
 
     const cachedPublicPresets = await loadMeta('cachedPublicPresets');
@@ -2044,6 +2086,7 @@ class QuickDrumApp {
         visibility: 'public',
         origin: 'github',
         builtin: false,
+        masterFx: cloneMasterFx(p.masterFx),
       }));
     }
 
@@ -2289,9 +2332,11 @@ class QuickDrumApp {
     }
     this._fxSavePending = false;
     saveMeta('masterFx', this.masterFxState);
+    saveMeta('workingKitDirty', this._presetDirty);
   }
 
-  _persistMasterFx({ immediate = false } = {}) {
+  _persistMasterFx({ markDirty = true, immediate = false } = {}) {
+    if (markDirty) this._setPresetDirty(true);
     if (immediate) {
       this._writeMasterFxNow();
       return;
@@ -2532,9 +2577,14 @@ class QuickDrumApp {
     if (this.activePresetId === preset.id) {
       this.activePresetId = 'init';
       this.pads = createEmptyPads();
+      this.masterFxState = createDefaultMasterFx();
+      this.engine.setMasterFx(this.masterFxState, true);
+      if (this.fxView) this.fxView.setState(this.masterFxState);
+      this._updateFxNavIndicator();
       this._setPresetDirty(false);
       this._renderPads();
       this._persistWorkingKit(false, { immediate: true });
+      this._persistMasterFx({ markDirty: false, immediate: true });
       if (this.editor.isOpen) {
         this.editor.refresh();
       }
@@ -2553,6 +2603,11 @@ class QuickDrumApp {
     this.pads = clonePads(preset.pads);
     await this._decodeCustomPadSamples(this.pads);
 
+    this.masterFxState = cloneMasterFx(preset.masterFx);
+    this.engine.setMasterFx(this.masterFxState, true);
+    if (this.fxView) this.fxView.setState(this.masterFxState);
+    this._updateFxNavIndicator();
+
     if (preset.bpm && this.looper.state === 'idle') {
       this.looper.setBpm(preset.bpm);
     }
@@ -2561,6 +2616,7 @@ class QuickDrumApp {
     this._renderPads();
     this._renderPresetMenu();
     this._persistWorkingKit(false, { immediate: true });
+    this._persistMasterFx({ markDirty: false, immediate: true });
     this._closePresetPopover();
 
     if (this.editor.isOpen) {
@@ -2602,11 +2658,13 @@ class QuickDrumApp {
           category,
           bpm: this.looper.bpm,
           pads: publicPads,
+          masterFx: cloneMasterFx(this.masterFxState),
         });
         this.publicPresets = this.publicPresets.map((p) => (p.id === updated.id ? updated : p));
         await saveMeta('cachedPublicPresets', this.publicPresets);
         this._setPresetDirty(false);
         this._persistWorkingKit(false, { immediate: true });
+        this._persistMasterFx({ markDirty: false, immediate: true });
         this._closePresetPopover();
         this._showStatus('UPDATED');
         updatedOk = true;
@@ -2633,6 +2691,7 @@ class QuickDrumApp {
       builtin: false,
       bpm: this.looper.bpm,
       pads: clonePads(this.pads),
+      masterFx: cloneMasterFx(this.masterFxState),
       createdAt: active.createdAt || Date.now(),
       updatedAt: Date.now(),
     };
@@ -2645,6 +2704,7 @@ class QuickDrumApp {
     this._setPresetDirty(false);
     this._renderPresetMenu();
     this._persistWorkingKit(false, { immediate: true });
+    this._persistMasterFx({ markDirty: false, immediate: true });
     this._closePresetPopover();
     this._showStatus('SAVED');
   }
@@ -2676,6 +2736,7 @@ class QuickDrumApp {
       builtin: false,
       bpm: this.looper.bpm,
       pads: clonePads(this.pads),
+      masterFx: cloneMasterFx(this.masterFxState),
       createdAt: existing ? existing.createdAt : Date.now(),
       updatedAt: Date.now(),
     };
@@ -2692,6 +2753,7 @@ class QuickDrumApp {
     this._setPresetDirty(false);
     this._renderPresetMenu();
     this._persistWorkingKit(false, { immediate: true });
+    this._persistMasterFx({ markDirty: false, immediate: true });
     this._closePresetPopover();
     this._showStatus('SAVED');
   }
@@ -2738,6 +2800,7 @@ class QuickDrumApp {
         category,
         bpm: this.looper.bpm,
         pads: publicPads,
+        masterFx: cloneMasterFx(this.masterFxState),
       });
 
       this.publicPresets = [
@@ -2750,6 +2813,7 @@ class QuickDrumApp {
       this.presetSaveInput.value = '';
       this._setPresetDirty(false);
       this._persistWorkingKit(false, { immediate: true });
+      this._persistMasterFx({ markDirty: false, immediate: true });
       this._closePresetPopover();
       this._showStatus('PUBLISHED');
       publishedOk = true;
@@ -2790,6 +2854,7 @@ class QuickDrumApp {
         category: normalizePresetCategory(preset.category),
         bpm: preset.bpm || 116,
         pads: publicPads,
+        masterFx: cloneMasterFx(preset.masterFx),
       });
 
       await deleteUserPreset(preset.id);
@@ -2912,10 +2977,76 @@ class QuickDrumApp {
       this.engine.unlock();
       this.setView('synth');
     });
-    this.navFxBtn.addEventListener('click', () => {
+
+    // FX nav button: tap to open FX page, hold to toggle global FX bypass
+    let fxHoldTimer = null;
+    let fxHoldPointerId = null;
+    let fxHoldStartX = 0;
+    let fxHoldStartY = 0;
+    let fxHoldTriggered = false;
+
+    const cancelFxHold = () => {
+      if (fxHoldTimer !== null) {
+        window.clearTimeout(fxHoldTimer);
+        fxHoldTimer = null;
+      }
+      fxHoldPointerId = null;
+      this.navFxBtn.classList.remove('is-holding');
+    };
+
+    this.navFxBtn.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+      cancelFxHold();
+      fxHoldTriggered = false;
+      fxHoldPointerId = e.pointerId;
+      fxHoldStartX = e.clientX;
+      fxHoldStartY = e.clientY;
+      this.navFxBtn.classList.add('is-holding');
+
+      fxHoldTimer = window.setTimeout(() => {
+        fxHoldTimer = null;
+        fxHoldPointerId = null;
+        fxHoldTriggered = true;
+        this.navFxBtn.classList.remove('is-holding');
+        if (navigator.vibrate) {
+          try {
+            navigator.vibrate(14);
+          } catch (_) {}
+        }
+        this.toggleMasterFxBypass();
+      }, FX_HOLD_BYPASS_MS);
+    });
+
+    this.navFxBtn.addEventListener('pointermove', (e) => {
+      if (fxHoldPointerId !== e.pointerId) return;
+      const dx = e.clientX - fxHoldStartX;
+      const dy = e.clientY - fxHoldStartY;
+      if (dx * dx + dy * dy > 196) {
+        cancelFxHold();
+      }
+    });
+
+    this.navFxBtn.addEventListener('pointerup', cancelFxHold);
+    this.navFxBtn.addEventListener('pointercancel', cancelFxHold);
+    this.navFxBtn.addEventListener('pointerleave', cancelFxHold);
+    this.navFxBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    this.navFxBtn.addEventListener('click', (e) => {
+      if (fxHoldTriggered) {
+        fxHoldTriggered = false;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       this.engine.unlock();
       this.setView('fx');
     });
+
+    if (this.fxBypassBtn) {
+      this.fxBypassBtn.addEventListener('click', () => {
+        this.toggleMasterFxBypass();
+      });
+    }
 
     // GitHub Sync modal
     this.syncBtn.addEventListener('click', () => {

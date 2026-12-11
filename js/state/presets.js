@@ -7,6 +7,8 @@
  *   Row 2 (bottom): Pad 1 [idx 6] | Pad 2 [idx 7] | Pad 3 [idx 8]
  */
 
+import { createDefaultMasterFx } from '../audio/master-fx.js';
+
 export const PAD_DISPLAY_NUMBERS = [7, 8, 9, 4, 5, 6, 1, 2, 3];
 
 export const SOUND_CATEGORIES = [
@@ -136,6 +138,7 @@ export function getBuiltinPresets() {
       builtin: true,
       bpm: 116,
       pads: createEmptyPads(),
+      masterFx: createDefaultMasterFx(),
     },
   ];
 }

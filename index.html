@@ -70,61 +70,79 @@
             type="button"
             class="nav-btn nav-btn-fx"
             id="nav-fx-btn"
-            aria-label="Master FX"
-          >FX</button>
+            aria-label="Master FX (hold to bypass)"
+          >
+            <span class="fx-nav-dots" id="nav-fx-dots" aria-hidden="true">
+              <span class="fx-nav-dot" data-fx-dot="eq"></span>
+              <span class="fx-nav-dot" data-fx-dot="comp"></span>
+              <span class="fx-nav-dot" data-fx-dot="tape"></span>
+              <span class="fx-nav-dot" data-fx-dot="reverb"></span>
+            </span>
+            <span class="fx-nav-label">FX</span>
+          </button>
         </nav>
         <h1 class="brand-title">Quick Drum</h1>
       </div>
 
-      <div class="preset-wrapper" id="preset-wrapper">
-        <button
-          type="button"
-          class="preset-trigger"
-          id="preset-trigger"
-          aria-haspopup="listbox"
-          aria-expanded="false"
-        >
-          <span class="preset-trigger-title">
-            <span id="preset-label">Init</span>
-            <span class="preset-dirty-dot" id="preset-dirty-dot" aria-hidden="true"></span>
-          </span>
-          <span class="preset-chevron" aria-hidden="true"></span>
-        </button>
+      <div class="top-bar-center">
+        <div class="preset-wrapper" id="preset-wrapper">
+          <button
+            type="button"
+            class="preset-trigger"
+            id="preset-trigger"
+            aria-haspopup="listbox"
+            aria-expanded="false"
+          >
+            <span class="preset-trigger-title">
+              <span id="preset-label">Init</span>
+              <span class="preset-dirty-dot" id="preset-dirty-dot" aria-hidden="true"></span>
+            </span>
+            <span class="preset-chevron" aria-hidden="true"></span>
+          </button>
 
-        <div class="preset-popover" id="preset-popover" role="listbox" aria-label="Presets">
-          <div class="cat-strip" id="preset-cat-strip" role="tablist" aria-label="Preset Genres"></div>
-          <div class="preset-list" id="preset-list"></div>
-          <div class="sound-confirm-bar" id="preset-confirm-bar">
-            <span class="sound-confirm-text" id="preset-confirm-text"></span>
-            <div class="sound-confirm-btns">
-              <button type="button" class="sound-confirm-btn" id="preset-confirm-cancel">No</button>
-              <button type="button" class="sound-confirm-btn is-danger" id="preset-confirm-ok">Delete</button>
+          <div class="preset-popover" id="preset-popover" role="listbox" aria-label="Presets">
+            <div class="cat-strip" id="preset-cat-strip" role="tablist" aria-label="Preset Genres"></div>
+            <div class="preset-list" id="preset-list"></div>
+            <div class="sound-confirm-bar" id="preset-confirm-bar">
+              <span class="sound-confirm-text" id="preset-confirm-text"></span>
+              <div class="sound-confirm-btns">
+                <button type="button" class="sound-confirm-btn" id="preset-confirm-cancel">No</button>
+                <button type="button" class="sound-confirm-btn is-danger" id="preset-confirm-ok">Delete</button>
+              </div>
             </div>
-          </div>
-          <div class="preset-update-row" id="preset-update-row" hidden>
-            <select class="cat-select" id="preset-update-cat" aria-label="Active Preset Genre"></select>
-            <button type="button" id="preset-update-btn" class="preset-update-btn">Save Changes</button>
-          </div>
-          <div class="preset-divider"></div>
-          <div class="preset-save-box">
-            <div class="preset-save-row">
-              <input
-                type="text"
-                id="preset-save-input"
-                class="preset-save-input"
-                maxlength="22"
-                placeholder="Preset name"
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <select class="cat-select" id="preset-save-cat" aria-label="Preset Genre"></select>
+            <div class="preset-update-row" id="preset-update-row" hidden>
+              <select class="cat-select" id="preset-update-cat" aria-label="Active Preset Genre"></select>
+              <button type="button" id="preset-update-btn" class="preset-update-btn">Save Changes</button>
             </div>
-            <div class="preset-save-actions">
-              <button type="button" id="preset-save-btn" class="preset-save-btn">Save Private</button>
-              <button type="button" id="preset-publish-btn" class="preset-save-btn is-public">Publish Public</button>
+            <div class="preset-divider"></div>
+            <div class="preset-save-box">
+              <div class="preset-save-row">
+                <input
+                  type="text"
+                  id="preset-save-input"
+                  class="preset-save-input"
+                  maxlength="22"
+                  placeholder="Preset name"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <select class="cat-select" id="preset-save-cat" aria-label="Preset Genre"></select>
+              </div>
+              <div class="preset-save-actions">
+                <button type="button" id="preset-save-btn" class="preset-save-btn">Save Private</button>
+                <button type="button" id="preset-publish-btn" class="preset-save-btn is-public">Publish Public</button>
+              </div>
             </div>
           </div>
         </div>
+
+        <button
+          type="button"
+          class="fx-bypass-btn"
+          id="fx-bypass-btn"
+          aria-pressed="false"
+          aria-label="Bypass Master FX"
+        >BYPASS</button>
       </div>
 
       <div class="top-actions">

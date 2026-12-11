@@ -156,6 +156,10 @@ input:focus-visible {
   align-items: center;
   justify-content: center;
   color: var(--ink-muted);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
   transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 90ms ease;
 }
 
@@ -163,18 +167,24 @@ input:focus-visible {
   color: var(--ink-primary);
 }
 
-.nav-btn:active {
+.nav-btn:active,
+.nav-btn.is-holding {
   transform: scale(0.94);
 }
 
 .nav-btn.is-active {
-  background: var(--btn-bg-hover);
-  color: var(--ink-primary);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--accent) 14%, var(--btn-bg-hover));
+  color: var(--accent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent),
+    0 1px 4px rgba(0, 0, 0, 0.25);
 }
 
 [data-theme="light"] .nav-btn.is-active {
-  box-shadow: 0 1px 3px rgba(25, 27, 30, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  background: color-mix(in srgb, var(--accent) 13%, var(--bg-surface));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent),
+    0 1px 3px rgba(25, 27, 30, 0.10);
 }
 
 .nav-btn svg {
@@ -189,34 +199,47 @@ input:focus-visible {
 .nav-btn-fx {
   position: relative;
   width: 36px;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 1px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.08em;
 }
 
-.nav-btn-fx.is-active {
-  color: var(--accent);
+.fx-nav-dots {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 24px;
+  height: 4px;
+  pointer-events: none;
 }
 
-.nav-btn-fx::after {
-  content: '';
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 4.5px;
-  height: 4.5px;
+.fx-nav-dot {
+  width: 3.5px;
+  height: 3.5px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 6px var(--accent-glow);
+  box-shadow: 0 0 5px var(--accent-glow);
   opacity: 0;
-  transform: scale(0.5);
-  transition: opacity 160ms ease, transform 160ms ease;
+  transform: scale(0.45);
+  transition: opacity 150ms ease, transform 150ms ease;
 }
 
-.nav-btn-fx.has-active-fx::after {
+.fx-nav-dot.is-on {
   opacity: 1;
   transform: scale(1);
+}
+
+.fx-nav-label {
+  line-height: 1;
+  color: inherit;
+}
+
+.nav-btn-fx.is-active {
+  color: var(--accent);
 }
 
 .brand-mark {
@@ -229,15 +252,24 @@ input:focus-visible {
 .brand-mark span {
   border-radius: 1px;
   background: var(--ink-muted);
-  transition: background-color 140ms ease;
+  opacity: 0.48;
+  transition: background-color 140ms ease, opacity 140ms ease, box-shadow 140ms ease;
+}
+
+.brand-mark span.is-loaded {
+  background: var(--ink-secondary);
+  opacity: 0.95;
 }
 
 .nav-btn.is-active .brand-mark span {
-  background: var(--ink-secondary);
+  background: var(--ink-muted);
+  opacity: 0.65;
 }
 
-.brand-mark span:nth-child(7) {
+.nav-btn.is-active .brand-mark span.is-loaded {
   background: var(--accent);
+  opacity: 1;
+  box-shadow: 0 0 4px var(--accent-glow);
 }
 
 .brand-title {
@@ -263,12 +295,69 @@ input:focus-visible {
   display: none !important;
 }
 
+.top-bar-center {
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
 .app-shell[data-view="synth"] .preset-wrapper,
 .app-shell[data-view="synth"] #export-wav-btn,
-.app-shell[data-view="fx"] .preset-wrapper,
 .app-shell[data-view="fx"] #export-wav-btn {
   visibility: hidden;
   pointer-events: none;
+}
+
+.app-shell[data-view="fx"] .preset-wrapper {
+  display: none;
+}
+
+/* Top-Center Master FX Global Bypass Pill (Visible on FX View) */
+.fx-bypass-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  min-width: 108px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-well);
+  border: 1px solid var(--hairline);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 90ms ease;
+}
+
+.app-shell[data-view="fx"] .fx-bypass-btn {
+  display: inline-flex;
+}
+
+.fx-bypass-btn:hover {
+  color: var(--ink-secondary);
+  border-color: var(--hairline-strong);
+}
+
+.fx-bypass-btn:active {
+  transform: scale(0.96);
+}
+
+.fx-bypass-btn.is-bypassed {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
+  color: var(--accent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.fx-bypass-btn.is-bypassed:hover {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 72%, transparent);
 }
 
 /* Preset Picker Trigger */
@@ -1325,19 +1414,35 @@ input:focus-visible {
 }
 
 .editor-pad-badge {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-sm);
   background: var(--bg-well);
   border: 1px solid var(--hairline);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ink-secondary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
+}
+
+.mini-pad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 5px);
+  grid-template-rows: repeat(3, 5px);
+  gap: 2.5px;
+}
+
+.mini-pad-grid span {
+  border-radius: 1.25px;
+  background: var(--ink-muted);
+  opacity: 0.42;
+  transition: background-color 140ms ease, opacity 140ms ease, box-shadow 140ms ease;
+}
+
+.mini-pad-grid span.is-current {
+  background: var(--accent);
+  opacity: 1;
+  box-shadow: 0 0 6px var(--accent-glow);
 }
 
 .editor-name-input {
@@ -1944,7 +2049,18 @@ input:focus-visible {
 
   .nav-btn-fx {
     width: 32px;
-    font-size: 9.5px;
+    font-size: 9px;
+    gap: 1.5px;
+  }
+
+  .fx-nav-dots {
+    width: 22px;
+    height: 3.5px;
+  }
+
+  .fx-nav-dot {
+    width: 3px;
+    height: 3px;
   }
 
   .nav-btn svg {
@@ -1964,6 +2080,18 @@ input:focus-visible {
   .top-actions .icon-btn svg {
     width: 16px;
     height: 16px;
+  }
+
+  .top-bar-center {
+    width: 100%;
+  }
+
+  .fx-bypass-btn {
+    height: 32px;
+    min-width: 96px;
+    padding: 0 14px;
+    font-size: 10px;
+    letter-spacing: 0.1em;
   }
 
   .preset-wrapper {
@@ -3501,6 +3629,22 @@ input:focus-visible {
   opacity: 0.62;
 }
 
+.fx-grid.is-bypassed .fx-card.is-active {
+  border-color: var(--hairline-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+.fx-grid.is-bypassed .fx-card.is-active .fx-knobs,
+.fx-grid.is-bypassed .fx-card.is-active .fx-gr-stage {
+  opacity: 0.62;
+}
+
+.fx-grid.is-bypassed .fx-power-btn.is-on .fx-led {
+  background: var(--ink-muted);
+  box-shadow: none;
+  opacity: 0.72;
+}
+
 .fx-header {
   flex: 0 0 auto;
   display: flex;
@@ -3975,6 +4119,10 @@ input:focus-visible {
   .nav-btn-fx {
     width: 30px;
     font-size: 9px;
+  }
+
+  .fx-nav-dots {
+    width: 20px;
   }
 
   .top-actions .icon-btn {

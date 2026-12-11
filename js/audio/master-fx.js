@@ -16,6 +16,7 @@ import { createRng } from './dsp-utils.js';
 
 export function createDefaultMasterFx() {
   return {
+    bypassed: false,
     eq: {
       enabled: false,
       hpf: 20,          // 20 .. 800 Hz (20 = OFF)
@@ -72,6 +73,7 @@ export function cloneMasterFx(src) {
   const rev = src.reverb || {};
 
   return {
+    bypassed: Boolean(src.bypassed),
     eq: {
       enabled: Boolean(eq.enabled),
       hpf: clamp(eq.hpf, 20, 800, def.eq.hpf),
@@ -134,6 +136,7 @@ function computeTapeModParams(tape) {
 export function getMasterFxLatencySec(fxState) {
   if (!fxState || typeof fxState !== 'object') return 0;
   const s = cloneMasterFx(fxState);
+  if (s.bypassed) return 0;
   let latency = 0;
   if (s.comp.enabled) {
     latency += DYNAMICS_COMPRESSOR_LOOKAHEAD_SEC;
@@ -733,7 +736,9 @@ export class MasterFxRack {
    * Returns current compressor gain reduction in negative dB (0 when bypassed/idle).
    */
   getCompressorReduction() {
-    if (!this.state.comp.enabled || !this.compNode || !this._compConnected) return 0;
+    if (this.state.bypassed || !this.state.comp.enabled || !this.compNode || !this._compConnected) {
+      return 0;
+    }
     const raw = this.compNode.reduction;
     const db = typeof raw === 'number' ? raw : raw?.value ?? 0;
     return Number.isFinite(db) ? Math.min(0, db) : 0;
@@ -741,11 +746,15 @@ export class MasterFxRack {
 
   applyState(nextState, immediate = false) {
     this.state = cloneMasterFx(nextState);
-    const { eq, comp, tape, reverb } = this.state;
+    const { bypassed, eq, comp, tape, reverb } = this.state;
+    const eqActive = !bypassed && eq.enabled;
+    const compActive = !bypassed && comp.enabled;
+    const tapeActive = !bypassed && tape.enabled;
+    const reverbActive = !bypassed && reverb.enabled;
     const nyquistSafe = (this.ctx.sampleRate || 44100) * 0.48;
 
     // 1. 4-Band EQ + HPF/LPF
-    if (eq.enabled) {
+    if (eqActive) {
       const freshlyConnected = this._connectEq();
       const paramImmediate = immediate || freshlyConnected;
       const hpfFreq = eq.hpf <= 20.5 ? 10 : eq.hpf;
@@ -772,13 +781,13 @@ export class MasterFxRack {
       this._setParam(this.eqWet.gain, 0, offImmediate);
       if (this._eqConnected) {
         this._scheduleDisconnect('eq', immediate, () => {
-          if (!this.state.eq.enabled) this._disconnectEq();
+          if (this.state.bypassed || !this.state.eq.enabled) this._disconnectEq();
         });
       }
     }
 
     // 2. Bus Compressor (100% Serial — NEVER mixed with dry so 6ms lookahead never flams!)
-    if (comp.enabled) {
+    if (compActive) {
       const freshlyConnected = this._connectComp();
       const paramImmediate = immediate || freshlyConnected;
       this._setParam(this.compNode.threshold, comp.threshold, paramImmediate);
@@ -798,14 +807,14 @@ export class MasterFxRack {
       this._setParam(this.compWet.gain, 0, offImmediate);
       if (this._compConnected) {
         this._scheduleDisconnect('comp', immediate, () => {
-          if (!this.state.comp.enabled) this._disconnectComp();
+          if (this.state.bypassed || !this.state.comp.enabled) this._disconnectComp();
         });
       }
     }
 
     // 3. Tape Machine (Reel-to-Reel vs Cassette) — AFTER Compressor
     const isCass = tape.mode === 'cassette';
-    if (tape.enabled) {
+    if (tapeActive) {
       const freshlyConnected = this._connectTape(isCass);
       const paramImmediate = immediate || freshlyConnected;
       this.tapeShaper.curve = getTapeSaturationCurve(tape.mode, tape.drive);
@@ -861,7 +870,7 @@ export class MasterFxRack {
       }
       if (this._tapeConnected) {
         this._scheduleDisconnect('tape', immediate, () => {
-          if (!this.state.tape.enabled) {
+          if (this.state.bypassed || !this.state.tape.enabled) {
             this._disconnectTape();
             this._setParam(this.tapeDelay.delayTime, 0, true);
           }
@@ -870,7 +879,7 @@ export class MasterFxRack {
     }
 
     // 4. Hi-Fi Master Reverb (lazy IR + disconnected when disabled)
-    if (reverb.enabled) {
+    if (reverbActive) {
       const freshlyConnected = this._connectReverb(reverb.decay);
       const paramImmediate = immediate || freshlyConnected;
       if (reverb.mix > 0.004) {
@@ -897,7 +906,7 @@ export class MasterFxRack {
       this._setParam(this.revWet.gain, 0, offImmediate);
       if (this._revConnected) {
         this._scheduleDisconnect('reverb', immediate, () => {
-          if (!this.state.reverb.enabled) this._disconnectReverb();
+          if (this.state.bypassed || !this.state.reverb.enabled) this._disconnectReverb();
         });
       }
     }
@@ -908,7 +917,7 @@ export class MasterFxRack {
  * Applies the exact same 4-stage Master FX rack inside an OfflineAudioContext for WAV export.
  */
 export function attachOfflineMasterFx(offlineCtx, sourceNode, destNode, fxState) {
-  if (!fxState) {
+  if (!fxState || fxState.bypassed) {
     sourceNode.connect(destNode);
     return null;
   }

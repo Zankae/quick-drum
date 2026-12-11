@@ -410,6 +410,7 @@ export class MasterFxView {
     const bgPath = describeArc(27, 27, 23, -135, 135);
     this.containerEl.innerHTML = `<div class="fx-grid" id="fx-grid"></div>`;
     const grid = this.containerEl.querySelector('#fx-grid');
+    this.gridEl = grid;
 
     for (const mod of FX_MODULES) {
       const card = document.createElement('section');
@@ -612,13 +613,15 @@ export class MasterFxView {
   }
 
   _syncGrPolling() {
-    const shouldPoll = Boolean(this._isVisible && this.state.comp && this.state.comp.enabled);
+    const compActive = Boolean(!this.state.bypassed && this.state.comp && this.state.comp.enabled);
+    const shouldPoll = Boolean(this._isVisible && compActive);
     if (shouldPoll) {
       if (!this._grPollId) {
         this._frameMinDb = 0;
         // Sample compressor .reduction at ~125 Hz so ultra-fast drum transient dips are never missed
         this._grPollId = window.setInterval(() => {
-          const db = this.state.comp.enabled ? this.getCompressorReduction() : 0;
+          const active = !this.state.bypassed && this.state.comp.enabled;
+          const db = active ? this.getCompressorReduction() : 0;
           if (db < this._frameMinDb) {
             this._frameMinDb = db;
           }
@@ -638,7 +641,8 @@ export class MasterFxView {
       return;
     }
 
-    if (this.state.comp.enabled || this._displayPeakDb < 0 || this._hasNonZeroGrHistory()) {
+    const compActive = !this.state.bypassed && this.state.comp.enabled;
+    if (compActive || this._displayPeakDb < 0 || this._hasNonZeroGrHistory()) {
       this._startGrMeter();
     } else {
       if (this._grRafId) {
@@ -661,7 +665,8 @@ export class MasterFxView {
         return;
       }
 
-      const liveDb = this.state.comp.enabled ? this.getCompressorReduction() : 0;
+      const compActive = !this.state.bypassed && this.state.comp.enabled;
+      const liveDb = compActive ? this.getCompressorReduction() : 0;
       const sampleDb = Math.min(this._frameMinDb, liveDb);
       this._frameMinDb = 0;
 
@@ -694,7 +699,7 @@ export class MasterFxView {
 
       this._drawGrGraph();
 
-      if (!this.state.comp.enabled && this._displayPeakDb === 0 && !this._hasNonZeroGrHistory()) {
+      if (!compActive && this._displayPeakDb === 0 && !this._hasNonZeroGrHistory()) {
         this._grRafId = null;
         return;
       }
@@ -813,7 +818,7 @@ export class MasterFxView {
     ctx.stroke();
 
     // Glowing live tracking dot at the right leading edge
-    if (this.state.comp.enabled) {
+    if (!this.state.bypassed && this.state.comp.enabled) {
       ctx.beginPath();
       ctx.arc(plotW - 1, latestY, 2.5, 0, Math.PI * 2);
       ctx.fillStyle = accentCol;
@@ -824,6 +829,9 @@ export class MasterFxView {
   }
 
   syncUI() {
+    if (this.gridEl) {
+      this.gridEl.classList.toggle('is-bypassed', Boolean(this.state.bypassed));
+    }
     for (const modId of this._moduleRefs.keys()) {
       this._syncModule(modId);
     }

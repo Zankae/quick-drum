@@ -176,7 +176,13 @@ export class PadEditor {
       <div class="editor-sheet" role="dialog" aria-modal="true" aria-labelledby="editor-name-input">
         <div class="editor-header">
           <div class="editor-id-group">
-            <span class="editor-pad-badge" id="editor-pad-badge">01</span>
+            <span class="editor-pad-badge" id="editor-pad-badge" role="img" aria-label="Pad position">
+              <span class="mini-pad-grid" aria-hidden="true">
+                <span></span><span></span><span></span>
+                <span></span><span></span><span></span>
+                <span></span><span></span><span></span>
+              </span>
+            </span>
             <input
               type="text"
               id="editor-name-input"
@@ -283,6 +289,7 @@ export class PadEditor {
 
     this.sheetEl = this.backdropEl.querySelector('.editor-sheet');
     this.badgeEl = this.backdropEl.querySelector('#editor-pad-badge');
+    this.badgeCells = Array.from(this.badgeEl.querySelectorAll('.mini-pad-grid span'));
     this.nameInput = this.backdropEl.querySelector('#editor-name-input');
     this.visTagEl = this.backdropEl.querySelector('#editor-vis-tag');
     this.auditionBtn = this.backdropEl.querySelector('#editor-audition-btn');
@@ -866,7 +873,12 @@ export class PadEditor {
     if (!pad) return;
 
     const num = PAD_DISPLAY_NUMBERS[this.padIndex] ?? this.padIndex + 1;
-    this.badgeEl.textContent = String(num).padStart(2, '0');
+    const padLabel = `Pad ${String(num).padStart(2, '0')}`;
+    this.badgeEl.setAttribute('aria-label', padLabel);
+    this.badgeEl.title = padLabel;
+    for (let i = 0; i < this.badgeCells.length; i++) {
+      this.badgeCells[i].classList.toggle('is-current', i === this.padIndex);
+    }
 
     if (document.activeElement !== this.nameInput) {
       this.nameInput.value = pad.name || '';

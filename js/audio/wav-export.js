@@ -108,7 +108,7 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = 
 
   // Dynamically compute warmup cycles so long reverb/echo tails wrap seamlessly
   let maxTailSec = 0;
-  if (fxState?.reverb?.enabled && (fxState.reverb.mix ?? 0.28) > 0.004) {
+  if (fxState && !fxState.bypassed && fxState.reverb?.enabled && (fxState.reverb.mix ?? 0.28) > 0.004) {
     const revDecay = Math.max(0.12, Math.min(4.0, Number(fxState.reverb.decay) || 0.75));
     const revPreDelay = Math.max(0, Math.min(0.1, Number(fxState.reverb.preDelay) || 0));
     maxTailSec = Math.max(maxTailSec, revDecay * 1.25 + revPreDelay);

@@ -7,6 +7,7 @@
  * via the GitHub REST API using a user-supplied scoped Personal Access Token stored locally.
  */
 
+import { cloneMasterFx } from '../audio/master-fx.js';
 import { clonePads, normalizePresetCategory, normalizeSoundCategory } from './presets.js';
 
 const SYNC_CONFIG_KEY = 'quick-drum-github-sync';
@@ -696,6 +697,7 @@ function normalizePublicPresets(list) {
       builtin: false,
       bpm: Number(item.bpm) || 116,
       pads: clonePads(item.pads),
+      masterFx: cloneMasterFx(item.masterFx),
       publishedAt: item.publishedAt || 0,
       updatedAt: item.updatedAt || item.publishedAt || 0,
     }));
@@ -736,6 +738,7 @@ export async function publishPresetToGitHub({
   category = 'Essential',
   bpm = 116,
   pads,
+  masterFx = null,
 }) {
   if (!isSyncConnected(config)) {
     throw new Error('GitHub sync not connected');
@@ -755,6 +758,7 @@ export async function publishPresetToGitHub({
     category: cleanCat,
     bpm: Number(bpm) || 116,
     pads: clonePads(pads),
+    masterFx: cloneMasterFx(masterFx),
     publishedAt: now,
     updatedAt: now,
   };
