@@ -59,6 +59,16 @@
       "color": "amber",
       "choke": "",
       "publishedAt": 1797015977684
+    },
+    {
+      "id": "pub_1797015979446_lh71",
+      "name": "HIHAT 1",
+      "shortLabel": "HIHAT 1",
+      "category": "Hi-Hats",
+      "file": "sounds/pub_1797015979446_lh71-hihat-1.wav",
+      "color": "sand",
+      "choke": "A",
+      "publishedAt": 1797015981051
     }
   ]
 }
