@@ -9,6 +9,16 @@
       "color": "amber",
       "choke": "",
       "publishedAt": 1796859577401
+    },
+    {
+      "id": "pub_1797014850383_g8b5",
+      "name": "KICK 1",
+      "shortLabel": "KICK 1",
+      "category": "Kicks",
+      "file": "sounds/pub_1797014850383_g8b5-kick-1.wav",
+      "color": "amber",
+      "choke": "",
+      "publishedAt": 1797014852184
     }
   ]
 }
