@@ -177,7 +177,7 @@ export class PadEditor {
         <div class="editor-header">
           <div class="editor-id-group">
             <span class="editor-pad-badge" id="editor-pad-badge" role="img" aria-label="Pad position">
-              <span class="mini-pad-grid" aria-hidden="true">
+              <span class="editor-pad-grid" aria-hidden="true">
                 <span></span><span></span><span></span>
                 <span></span><span></span><span></span>
                 <span></span><span></span><span></span>
@@ -289,7 +289,7 @@ export class PadEditor {
 
     this.sheetEl = this.backdropEl.querySelector('.editor-sheet');
     this.badgeEl = this.backdropEl.querySelector('#editor-pad-badge');
-    this.badgeCells = Array.from(this.badgeEl.querySelectorAll('.mini-pad-grid span'));
+    this.badgeCells = Array.from(this.badgeEl.querySelectorAll('.editor-pad-grid span'));
     this.nameInput = this.backdropEl.querySelector('#editor-name-input');
     this.visTagEl = this.backdropEl.querySelector('#editor-vis-tag');
     this.auditionBtn = this.backdropEl.querySelector('#editor-audition-btn');
