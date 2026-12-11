@@ -300,8 +300,13 @@ export class SequencerView {
         </div>
 
         <div class="seq-grid-card">
+          <div class="seq-page-bar" id="seq-page-bar">
+            <div class="seq-page-tabs" id="seq-page-tabs" role="tablist" aria-label="Pattern Bar Pages"></div>
+            <button type="button" class="seq-follow-btn" id="seq-follow-btn" aria-pressed="true" title="Auto-follow playhead across bars">FOLLOW</button>
+          </div>
+
           <div class="seq-ruler-row">
-            <div class="seq-page-controls" id="seq-page-controls"></div>
+            <div class="seq-ruler-label" id="seq-ruler-label"></div>
             <div class="seq-ruler-steps" id="seq-ruler-steps"></div>
           </div>
 
@@ -361,7 +366,10 @@ export class SequencerView {
     this.clearBtn = this.containerEl.querySelector('#seq-clear-btn');
     this.allBtn = this.containerEl.querySelector('#seq-all-btn');
 
-    this.pageControlsEl = this.containerEl.querySelector('#seq-page-controls');
+    this.pageBarEl = this.containerEl.querySelector('#seq-page-bar');
+    this.pageTabsEl = this.containerEl.querySelector('#seq-page-tabs');
+    this.followBtn = this.containerEl.querySelector('#seq-follow-btn');
+    this.rulerLabelEl = this.containerEl.querySelector('#seq-ruler-label');
     this.rulerStepsEl = this.containerEl.querySelector('#seq-ruler-steps');
     this.tracksEl = this.containerEl.querySelector('#seq-tracks');
 
@@ -605,6 +613,11 @@ export class SequencerView {
       this._showAllPads = !this._showAllPads;
       this._ensureSelectedPadVisible();
       this.renderAll();
+    });
+
+    this.followBtn.addEventListener('click', () => {
+      this._followPlayhead = !this._followPlayhead;
+      this._renderPageControlsAndRuler();
     });
 
     // Parameter Mode Tabs (VEL / NUDGE / ROLL / PITCH / PROB / FILT)
@@ -856,18 +869,23 @@ export class SequencerView {
     const cols = this._stepsPerPage;
     this._clampPageIndex();
 
-    this.pageControlsEl.innerHTML = '';
-    if (pageCount > 1) {
+    const showPageBar = pageCount > 1;
+    this.pageBarEl.hidden = !showPageBar;
+    this.pageTabsEl.innerHTML = '';
+
+    if (showPageBar) {
       for (let p = 0; p < pageCount; p++) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `seq-page-btn${p === this._pageIndex ? ' is-active' : ''}`;
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(p === this._pageIndex));
         if (cols === 8) {
           const barNum = Math.floor(p / 2) + 1;
           const half = (p % 2) + 1;
           btn.textContent = `${barNum}.${half}`;
         } else {
-          btn.textContent = `B${p + 1}`;
+          btn.textContent = `BAR ${p + 1}`;
         }
         btn.addEventListener('click', () => {
           this._followPlayhead = false;
@@ -875,25 +893,17 @@ export class SequencerView {
           this._renderPageControlsAndRuler();
           this.renderGridAndParams();
         });
-        this.pageControlsEl.appendChild(btn);
+        this.pageTabsEl.appendChild(btn);
       }
 
-      const followBtn = document.createElement('button');
-      followBtn.type = 'button';
-      followBtn.className = `seq-follow-btn${this._followPlayhead ? ' is-active' : ''}`;
-      followBtn.textContent = 'FLW';
-      followBtn.title = 'Auto-follow playhead across bars';
-      followBtn.addEventListener('click', () => {
-        this._followPlayhead = !this._followPlayhead;
-        this._renderPageControlsAndRuler();
-      });
-      this.pageControlsEl.appendChild(followBtn);
-    } else {
-      const label = document.createElement('span');
-      label.className = 'seq-bar-tag';
-      label.textContent = `BAR 1 · ${pat.bars * STEPS_PER_BAR} STEP`;
-      this.pageControlsEl.appendChild(label);
+      this.followBtn.classList.toggle('is-active', this._followPlayhead);
+      this.followBtn.setAttribute('aria-pressed', String(this._followPlayhead));
     }
+
+    const activeBarNum = Math.floor((this._pageIndex * cols) / STEPS_PER_BAR) + 1;
+    this.rulerLabelEl.textContent = showPageBar
+      ? `BAR ${activeBarNum}`
+      : `BAR 1 · ${pat.bars * STEPS_PER_BAR} STEP`;
 
     // Step Ruler numbers aligned 1:1 with visible step columns
     this.rulerStepsEl.innerHTML = '';
