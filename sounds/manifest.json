@@ -49,6 +49,16 @@
       "color": "amber",
       "choke": "",
       "publishedAt": 1797015974261
+    },
+    {
+      "id": "pub_1797015975930_j3yp",
+      "name": "SNARE 1",
+      "shortLabel": "SNARE 1",
+      "category": "Snares",
+      "file": "sounds/pub_1797015975930_j3yp-snare-1.wav",
+      "color": "amber",
+      "choke": "",
+      "publishedAt": 1797015977684
     }
   ]
 }
