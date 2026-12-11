@@ -109,11 +109,11 @@
         },
         {
           "index": 4,
-          "name": "",
-          "sourceType": "empty",
+          "name": "HARD KICK 1",
+          "sourceType": "public",
           "visibility": "public",
-          "sampleId": null,
-          "publicFile": null,
+          "sampleId": "pub_1797022042736_ktp8",
+          "publicFile": "sounds/pub_1797022042736_ktp8-hard-kick-1.wav",
           "color": "amber",
           "trimStart": 0,
           "trimEnd": 1,
@@ -162,8 +162,8 @@
           "name": "KICK 1",
           "sourceType": "public",
           "visibility": "public",
-          "sampleId": "pub_1797014850383_g8b5",
-          "publicFile": "sounds/pub_1797014850383_g8b5-kick-1.wav",
+          "sampleId": "pub_1797015972315_vfxg",
+          "publicFile": "sounds/pub_1797015972315_vfxg-kick-1.wav",
           "color": "amber",
           "trimStart": 0,
           "trimEnd": 1,
@@ -187,8 +187,8 @@
           "name": "SNARE 1",
           "sourceType": "public",
           "visibility": "public",
-          "sampleId": "pub_1797015731143_1l59",
-          "publicFile": "sounds/pub_1797015731143_1l59-snare-1.wav",
+          "sampleId": "pub_1797015975930_j3yp",
+          "publicFile": "sounds/pub_1797015975930_j3yp-snare-1.wav",
           "color": "amber",
           "trimStart": 0,
           "trimEnd": 1,
@@ -199,7 +199,7 @@
           "pan": 0,
           "tune": 0,
           "filter": 0,
-          "resonance": 0,
+          "resonance": 0.17054949079241072,
           "drive": 0,
           "crush": 0,
           "reverb": 0,
@@ -212,8 +212,8 @@
           "name": "HIHAT 1",
           "sourceType": "public",
           "visibility": "public",
-          "sampleId": "pub_1797015332131_m20f",
-          "publicFile": "sounds/pub_1797015332131_m20f-hihat-1.wav",
+          "sampleId": "pub_1797015979446_lh71",
+          "publicFile": "sounds/pub_1797015979446_lh71-hihat-1.wav",
           "color": "sand",
           "trimStart": 0,
           "trimEnd": 1,
@@ -234,7 +234,7 @@
         }
       ],
       "publishedAt": 1797015982836,
-      "updatedAt": 1797018899965
+      "updatedAt": 1797022077789
     }
   ]
 }
