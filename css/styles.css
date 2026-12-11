@@ -4887,10 +4887,10 @@ input:focus-visible {
 .seq-page-bar {
   flex: 0 0 auto;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 10px 5px 8px;
+  padding: 4px 10px 5px 8px;
   background: color-mix(in srgb, var(--bg-well) 62%, var(--bg-surface));
   border-bottom: 1px solid var(--hairline);
 }
@@ -4901,7 +4901,7 @@ input:focus-visible {
 
 .seq-page-tabs {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 4px;
   min-width: 0;
   overflow-x: auto;
@@ -4910,6 +4910,38 @@ input:focus-visible {
 
 .seq-page-tabs::-webkit-scrollbar {
   display: none;
+}
+
+.seq-page-item {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.seq-page-loop-tag {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  line-height: 1;
+  height: 9px;
+  color: #34C77B;
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity 130ms ease, transform 130ms var(--ease-snappy);
+  pointer-events: none;
+  user-select: none;
+}
+
+[data-theme="light"] .seq-page-loop-tag {
+  color: #1F9D5B;
+}
+
+.seq-page-item.is-looped .seq-page-loop-tag {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .seq-page-btn,
@@ -4925,7 +4957,7 @@ input:focus-visible {
   font-weight: 700;
   letter-spacing: 0.05em;
   color: var(--ink-muted);
-  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease, transform 90ms ease;
 }
 
 .seq-page-btn:hover,
@@ -4933,10 +4965,37 @@ input:focus-visible {
   color: var(--ink-secondary);
 }
 
+.seq-page-btn.is-holding {
+  transform: scale(0.95);
+  border-color: color-mix(in srgb, #34C77B 65%, transparent);
+}
+
+.seq-page-btn.is-looped {
+  border-color: color-mix(in srgb, #34C77B 62%, transparent);
+  background: color-mix(in srgb, #34C77B 12%, var(--bg-surface));
+  color: #34C77B;
+}
+
+[data-theme="light"] .seq-page-btn.is-looped {
+  border-color: color-mix(in srgb, #1F9D5B 62%, transparent);
+  background: color-mix(in srgb, #1F9D5B 10%, var(--bg-surface));
+  color: #1F9D5B;
+}
+
 .seq-page-btn.is-active {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   color: var(--accent);
+}
+
+.seq-page-btn.is-active.is-looped {
+  border-color: color-mix(in srgb, #34C77B 78%, transparent);
+  box-shadow: inset 0 1.5px 0 #34C77B;
+}
+
+[data-theme="light"] .seq-page-btn.is-active.is-looped {
+  border-color: color-mix(in srgb, #1F9D5B 78%, transparent);
+  box-shadow: inset 0 1.5px 0 #1F9D5B;
 }
 
 .seq-follow-btn {

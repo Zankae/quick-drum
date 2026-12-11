@@ -30,6 +30,7 @@ export class Looper {
     this.events = []; // { id, padIndex, velocity, rawTime, takeId, recordedInCycle, prob?, probGroup?, overrides?, source? }
     this.loopDuration = 0; // seconds
     this.bpmLocked = false; // true when events are driven by the step sequencer (always scales cleanly with BPM)
+    this.sectionLoop = null; // { startRatio, endRatio } | null — loops a single bar/section once reached
     this.currentTakeId = 0;
     this._nextEventId = 1;
 
@@ -42,6 +43,8 @@ export class Looper {
     this.closingTargetDuration = 0;
     this._closingPlaybackArmed = false;
     this.loopStartTime = 0; // Time when cycle 0 of current playback began
+    this._playAnchorTime = 0;
+    this._playAnchorPos = 0;
     this._lastScheduledAbs = 0;
 
     // Standalone metronome state (when idle/armed/recording)
@@ -67,6 +70,67 @@ export class Looper {
     return this.state === 'playing' || this.state === 'overdub' || this._metroRunning;
   }
 
+  _setPlaybackAnchor(anchorTime, anchorPos = 0) {
+    const D = this.loopDuration;
+    const pos = D > 0 ? ((anchorPos % D) + D) % D : 0;
+    this._playAnchorTime = anchorTime;
+    this._playAnchorPos = pos;
+    this.loopStartTime = anchorTime - pos;
+  }
+
+  /**
+   * Maps an absolute AudioContext timestamp to the current pattern position in [0, loopDuration),
+   * accounting for both start-from-bar playback and an active section/bar loop.
+   */
+  _getPositionAt(audioTime) {
+    const D = this.loopDuration;
+    if (D <= 0) return 0;
+    const elapsed = Math.max(0, audioTime - this._playAnchorTime);
+    const anchorPos = this._playAnchorPos;
+    const sec = this.sectionLoop;
+    if (!sec) {
+      return (anchorPos + elapsed) % D;
+    }
+    const A = sec.startRatio * D;
+    const B = sec.endRatio * D;
+    const L = B - A;
+    if (L <= 0.001) {
+      return (anchorPos + elapsed) % D;
+    }
+    const leadIn = anchorPos < B - 0.0001 ? B - anchorPos : (D - anchorPos) + B;
+    if (elapsed < leadIn) {
+      return (anchorPos + elapsed) % D;
+    }
+    return A + ((elapsed - leadIn) % L);
+  }
+
+  /**
+   * Arms or clears a repeating bar/section loop ({ startRatio, endRatio } in [0..1]).
+   * Once the playhead reaches this range, it loops continuously until cleared.
+   */
+  setSectionLoop(range) {
+    let normalized = null;
+    if (range && Number.isFinite(range.startRatio) && Number.isFinite(range.endRatio)) {
+      const s = Math.max(0, Math.min(1, range.startRatio));
+      const e = Math.max(0, Math.min(1, range.endRatio));
+      if (e - s > 0.001 && !(s <= 0.001 && e >= 0.999)) {
+        normalized = { startRatio: s, endRatio: e };
+      }
+    }
+
+    const isActivePlay = this.state === 'playing' || this.state === 'overdub';
+    if (isActivePlay && this.engine.ctx && this.loopDuration > 0) {
+      const now = this.engine.currentTime;
+      const curPos = this._getPositionAt(now);
+      this.sectionLoop = normalized;
+      this._setPlaybackAnchor(now, curPos);
+      this._metroLastLoopBeatAbs = -1;
+      this._tickScheduler();
+    } else {
+      this.sectionLoop = normalized;
+    }
+  }
+
   setTrackMix(mutedArr = [], soloedArr = []) {
     this.mutedPads.clear();
     this.soloedPads.clear();
@@ -89,9 +153,9 @@ export class Looper {
     const now = this.engine.ctx ? this.engine.currentTime : 0;
     const isActivePlay = this.state === 'playing' || this.state === 'overdub';
 
-    let prevElapsed = 0;
+    let prevPos = 0;
     if (isActivePlay && prevDur > 0) {
-      prevElapsed = Math.max(0, now - this.loopStartTime) % prevDur;
+      prevPos = this._getPositionAt(now);
     }
 
     this.events = Array.isArray(events) ? events.map((ev) => ({ ...ev })) : [];
@@ -104,8 +168,8 @@ export class Looper {
       if (isActivePlay) {
         // Keep transport clock rolling silently if user clears while auditioning in sequencer
         if (preservePhase && this.loopDuration > 0) {
-          const nextPos = prevElapsed % this.loopDuration;
-          this.loopStartTime = now - nextPos;
+          const nextPos = prevPos % this.loopDuration;
+          this._setPlaybackAnchor(now, nextPos);
         }
       } else if (this.state === 'paused') {
         this.state = 'idle';
@@ -116,10 +180,10 @@ export class Looper {
 
     if (isActivePlay && this.loopDuration > 0) {
       if (preservePhase) {
-        const nextPos = prevDur > 0 ? prevElapsed % this.loopDuration : 0;
-        this.loopStartTime = now - nextPos;
+        const nextPos = prevDur > 0 ? prevPos % this.loopDuration : 0;
+        this._setPlaybackAnchor(now, nextPos);
       }
-      this._lastScheduledAbs = Math.max(this.loopStartTime - 0.0005, now - 0.0005);
+      this._lastScheduledAbs = Math.max(this._playAnchorTime - 0.0005, now - 0.0005);
       this._metroLastLoopBeatAbs = -1;
       this._ensureTimer();
       this._tickScheduler();
@@ -159,8 +223,7 @@ export class Looper {
     }
 
     if ((this.state === 'playing' || this.state === 'overdub') && this.loopDuration > 0) {
-      const sinceStart = Math.max(0, now - this.loopStartTime);
-      const pos = sinceStart % this.loopDuration;
+      const pos = this._getPositionAt(now);
       return { progress: pos / this.loopDuration, elapsed: pos, duration: this.loopDuration };
     }
 
@@ -221,7 +284,7 @@ export class Looper {
 
       let phase = 0;
       if (this.state === 'playing' || this.state === 'overdub') {
-        phase = ((now - this.loopStartTime) % this.loopDuration) / this.loopDuration;
+        phase = this._getPositionAt(now) / this.loopDuration;
       }
 
       this.loopDuration *= ratio;
@@ -230,7 +293,7 @@ export class Looper {
       }
 
       if (this.state === 'playing' || this.state === 'overdub') {
-        this.loopStartTime = now - phase * this.loopDuration;
+        this._setPlaybackAnchor(now, phase * this.loopDuration);
         this._lastScheduledAbs = now;
         this._metroLastLoopBeatAbs = -1;
       }
@@ -284,6 +347,7 @@ export class Looper {
         this.events = [];
         this.loopDuration = 0;
         this.bpmLocked = false;
+        this.sectionLoop = null;
         this.currentTakeId = 0;
         this.state = 'armed';
         if (this.metronomeEnabled) {
@@ -343,9 +407,9 @@ export class Looper {
 
   /**
    * Groovebox Sequencer Play / Stop — lets you start the playhead rolling even on a fresh blank bar
-   * so you can tap steps in live TR-808 / Digitakt style!
+   * from the currently viewed bar/section (`startRatio`) so you can tap steps in live TR-808 / Digitakt style!
    */
-  toggleSequencerPlay(loopDuration) {
+  toggleSequencerPlay(loopDuration, startRatio = 0) {
     this.engine.ensureContext();
     const now = this.engine.currentTime;
 
@@ -367,7 +431,9 @@ export class Looper {
       this.loopDuration = loopDuration;
       this.bpmLocked = true;
       this._metroRunning = false;
-      this._startPlayback(now, 'playing');
+      const clampedRatio = Math.max(0, Math.min(0.9999, Number(startRatio) || 0));
+      const startOffset = clampedRatio * loopDuration;
+      this._startPlayback(now, 'playing', false, startOffset);
     }
   }
 
@@ -495,7 +561,7 @@ export class Looper {
     if (this.state === 'overdub' && this.loopDuration > 0) {
       const elapsed = Math.max(0, now - this.loopStartTime);
       const currentCycle = Math.floor(elapsed / this.loopDuration);
-      const offset = elapsed % this.loopDuration;
+      const offset = this._getPositionAt(now);
       const ev = {
         id: this._nextEventId++,
         padIndex,
@@ -541,6 +607,7 @@ export class Looper {
     this.events = [];
     this.loopDuration = 0;
     this.bpmLocked = false;
+    this.sectionLoop = null;
     this.currentTakeId = 0;
     this.closingTargetDuration = 0;
     this._closingPlaybackArmed = false;
@@ -596,7 +663,8 @@ export class Looper {
   _armClosingPlayback(boundaryTime) {
     if (this._closingPlaybackArmed) return;
     this.loopDuration = this.closingTargetDuration;
-    this.loopStartTime = boundaryTime;
+    this.sectionLoop = null;
+    this._setPlaybackAnchor(boundaryTime, 0);
     this._lastScheduledAbs = boundaryTime - 0.0005;
     this._metroLastLoopBeatAbs = -1;
     this._metroRunning = false;
@@ -626,6 +694,7 @@ export class Looper {
   _closeInitialLoop(now, rawDur) {
     this._metroRunning = false;
     this._closingPlaybackArmed = false;
+    this.sectionLoop = null;
 
     if (this.syncMode === 'free') {
       this.loopDuration = rawDur;
@@ -639,7 +708,7 @@ export class Looper {
           ev._wrappedFromCycle = null;
         }
       }
-      this._startPlayback(now, 'playing', true);
+      this._startPlayback(now, 'playing', true, 0);
       return;
     }
 
@@ -685,7 +754,7 @@ export class Looper {
     }
 
     this.state = 'playing';
-    this.loopStartTime = cycle1Start;
+    this._setPlaybackAnchor(cycle1Start, 0);
     this._metroLastLoopBeatAbs = -1;
 
     // If user closed slightly past t=0 (within 120ms), immediately fire t=0 events so beat 1 isn't missed
@@ -707,9 +776,9 @@ export class Looper {
     this._emit();
   }
 
-  _startPlayback(startTime, targetState = 'playing', preserveCycleSuppression = false) {
+  _startPlayback(startTime, targetState = 'playing', preserveCycleSuppression = false, startOffset = 0) {
     this.state = targetState;
-    this.loopStartTime = startTime;
+    this._setPlaybackAnchor(startTime, startOffset);
     this._lastScheduledAbs = startTime - 0.0005;
     this._metroLastLoopBeatAbs = -1;
     this._closingPlaybackArmed = false;
@@ -753,6 +822,26 @@ export class Looper {
       this.state !== 'closing'
     ) {
       this._stopTimer();
+    }
+  }
+
+  _scheduleEventsInSegment(winStart, winEnd, segOrigin, posStart, posEnd, cycle) {
+    const eps = 0.0002;
+    for (let i = 0; i < this.events.length; i++) {
+      const ev = this.events[i];
+      if (!this.isPadAudible(ev.padIndex)) continue;
+      const offset = this.getEventOffset(ev);
+      if (offset < posStart - eps || offset >= posEnd - eps) continue;
+      if (this._shouldSkipEventInCycle(ev, cycle, offset)) continue;
+      const evAbs = segOrigin + Math.max(0, offset - posStart);
+
+      if (evAbs > winStart && evAbs <= winEnd) {
+        if (ev.prob !== undefined && ev.prob < 0.999) {
+          const key = ev.probGroup || `${ev.padIndex}:${ev.id}`;
+          if (deterministicProbRoll(cycle, key) >= ev.prob) continue;
+        }
+        this.onTriggerPad(ev.padIndex, evAbs, ev.velocity, true, ev.overrides || null);
+      }
     }
   }
 
@@ -805,46 +894,108 @@ export class Looper {
 
       // Guard against tab-switch / Safari sleep bursts: skip stale missed cycles cleanly
       if (now - winStart > 0.25) {
-        winStart = Math.max(this.loopStartTime - 0.0005, now - 0.04);
+        winStart = Math.max(this._playAnchorTime - 0.0005, now - 0.04);
         this._lastScheduledAbs = winStart;
       }
 
       if (winEnd > winStart) {
-        const startRel = Math.max(0, winStart - this.loopStartTime);
-        const endRel = Math.max(0, winEnd - this.loopStartTime);
-        const firstCycle = Math.floor(startRel / this.loopDuration);
-        const lastCycle = Math.floor(endRel / this.loopDuration);
+        const D = this.loopDuration;
+        const sec = this.sectionLoop;
 
-        for (let cycle = firstCycle; cycle <= lastCycle; cycle++) {
-          const cycleOrigin = this.loopStartTime + cycle * this.loopDuration;
+        if (sec && (sec.endRatio - sec.startRatio) * D > 0.001) {
+          const A = sec.startRatio * D;
+          const B = sec.endRatio * D;
+          const L = B - A;
+          const anchorTime = this._playAnchorTime;
+          const anchorPos = this._playAnchorPos;
+          const startsBeforeEnd = anchorPos < B - 0.0001;
+          const leadIn = startsBeforeEnd ? B - anchorPos : (D - anchorPos) + B;
+          const loopLockTime = anchorTime + leadIn;
 
-          for (let i = 0; i < this.events.length; i++) {
-            const ev = this.events[i];
-            if (!this.isPadAudible(ev.padIndex)) continue;
-            const offset = this.getEventOffset(ev);
-            if (this._shouldSkipEventInCycle(ev, cycle, offset)) continue;
-            const evAbs = cycleOrigin + offset;
-
-            if (evAbs > winStart && evAbs <= winEnd) {
-              if (ev.prob !== undefined && ev.prob < 0.999) {
-                const key = ev.probGroup || `${ev.padIndex}:${ev.id}`;
-                if (deterministicProbRoll(cycle, key) >= ev.prob) continue;
+          // Phase 1: Lead-in until playhead reaches the end of the looped bar/section
+          if (winStart < loopLockTime) {
+            if (startsBeforeEnd) {
+              this._scheduleEventsInSegment(
+                winStart,
+                Math.min(winEnd, loopLockTime),
+                anchorTime,
+                anchorPos,
+                B,
+                0
+              );
+            } else {
+              const wrapTime = anchorTime + (D - anchorPos);
+              if (winStart < wrapTime) {
+                this._scheduleEventsInSegment(
+                  winStart,
+                  Math.min(winEnd, wrapTime),
+                  anchorTime,
+                  anchorPos,
+                  D,
+                  0
+                );
               }
-              this.onTriggerPad(ev.padIndex, evAbs, ev.velocity, true, ev.overrides || null);
+              if (winEnd > wrapTime) {
+                this._scheduleEventsInSegment(
+                  Math.max(winStart, wrapTime - 0.0005),
+                  Math.min(winEnd, loopLockTime),
+                  wrapTime,
+                  0,
+                  B,
+                  1
+                );
+              }
             }
+          }
+
+          // Phase 2: Repeat [A, B) continuously once the playhead reaches it
+          if (winEnd >= loopLockTime) {
+            const loopWinStart = Math.max(winStart, loopLockTime - 0.0005);
+            const firstIter = Math.max(0, Math.floor((loopWinStart - loopLockTime) / L));
+            const lastIter = Math.max(0, Math.floor((winEnd - loopLockTime) / L));
+            const baseCycle = startsBeforeEnd ? 1 : 2;
+            for (let iter = firstIter; iter <= lastIter; iter++) {
+              const iterOrigin = loopLockTime + iter * L;
+              this._scheduleEventsInSegment(
+                winStart,
+                winEnd,
+                iterOrigin,
+                A,
+                B,
+                baseCycle + iter
+              );
+            }
+          }
+        } else {
+          const startRel = Math.max(0, winStart - this.loopStartTime);
+          const endRel = Math.max(0, winEnd - this.loopStartTime);
+          const firstCycle = Math.floor(startRel / D);
+          const lastCycle = Math.floor(endRel / D);
+
+          for (let cycle = firstCycle; cycle <= lastCycle; cycle++) {
+            const cycleOrigin = this.loopStartTime + cycle * D;
+            this._scheduleEventsInSegment(winStart, winEnd, cycleOrigin, 0, D, cycle);
           }
         }
 
         // Loop-synced Metronome clicks
         if (this.metronomeEnabled) {
           const beatDur = 60 / this.bpm;
-          const startBeat = Math.max(0, Math.floor((winStart - this.loopStartTime) / beatDur));
-          const endBeat = Math.floor((winEnd - this.loopStartTime) / beatDur);
+          const barDur = beatDur * 4;
+          const metroOrigin = sec
+            ? this._playAnchorTime - (this._playAnchorPos % beatDur)
+            : this.loopStartTime;
+          const startBeat = Math.max(0, Math.floor((winStart - metroOrigin) / beatDur));
+          const endBeat = Math.floor((winEnd - metroOrigin) / beatDur);
           for (let b = startBeat; b <= endBeat; b++) {
-            const beatTime = this.loopStartTime + b * beatDur;
+            const beatTime = metroOrigin + b * beatDur;
             if (beatTime > winStart && beatTime <= winEnd && beatTime > this._metroLastLoopBeatAbs + 0.01) {
               this._metroLastLoopBeatAbs = beatTime;
-              const isDownbeat = b % 4 === 0;
+              const pos = this._getPositionAt(beatTime + 0.002);
+              const barMod = pos % barDur;
+              const isDownbeat = sec
+                ? barMod < 0.04 || barDur - barMod < 0.04
+                : b % 4 === 0;
               this.engine.scheduleMetronomeClick(beatTime, isDownbeat);
               this._scheduleVisualMetronomeTick(beatTime, isDownbeat);
             }

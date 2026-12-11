@@ -47,6 +47,7 @@ const PARAM_MODES = [
 
 const MAX_UNDO_HISTORY = 25;
 const TRACK_HOLD_EDIT_MS = 460;
+const PAGE_HOLD_LOOP_MS = 420;
 const SWING_TAP_PRESETS = [50, 56, 62, 67];
 
 function getColorCssVar(colorId) {
@@ -89,6 +90,7 @@ export class SequencerView {
     getPads,
     onStateChange,
     onTrackMixChange,
+    onSectionLoopChange,
     onTogglePlay,
     onToggleMetronome,
     onSetBpm,
@@ -103,6 +105,7 @@ export class SequencerView {
     this.getPads = getPads;
     this.onStateChange = onStateChange || (() => {});
     this.onTrackMixChange = onTrackMixChange || (() => {});
+    this.onSectionLoopChange = onSectionLoopChange || (() => {});
     this.onTogglePlay = onTogglePlay || (() => {});
     this.onToggleMetronome = onToggleMetronome || (() => {});
     this.onSetBpm = onSetBpm || (() => {});
@@ -115,6 +118,7 @@ export class SequencerView {
     this._selectedPad = 6; // Default to Pad 01 (bottom-left, index 6)
     this._paramMode = 'vel';
     this._pageIndex = 0;
+    this._loopPage = null; // Page index armed for continuous bar/section looping
     this._followPlayhead = true;
     this._showAllPads = false;
     this._copyMode = false;
@@ -136,6 +140,7 @@ export class SequencerView {
       if (next !== this._stepsPerPage) {
         this._stepsPerPage = next;
         this._clampPageIndex();
+        this._syncSectionLoop();
         this.renderAll();
       }
     });
@@ -156,6 +161,33 @@ export class SequencerView {
     if (this._pageIndex < 0) this._pageIndex = 0;
   }
 
+  getStartRatio() {
+    const pat = getActivePattern(this.state);
+    const totalSteps = Math.max(1, pat.bars * STEPS_PER_BAR);
+    this._clampPageIndex();
+    return Math.min(0.9999, (this._pageIndex * this._stepsPerPage) / totalSteps);
+  }
+
+  getSectionLoopRange() {
+    const pageCount = this._getPageCount();
+    if (this._loopPage === null || pageCount <= 1 || this._loopPage >= pageCount) {
+      return null;
+    }
+    const pat = getActivePattern(this.state);
+    const totalSteps = Math.max(1, pat.bars * STEPS_PER_BAR);
+    const startRatio = (this._loopPage * this._stepsPerPage) / totalSteps;
+    const endRatio = Math.min(1, ((this._loopPage + 1) * this._stepsPerPage) / totalSteps);
+    return endRatio - startRatio > 0.001 ? { startRatio, endRatio } : null;
+  }
+
+  _syncSectionLoop() {
+    const pageCount = this._getPageCount();
+    if (this._loopPage !== null && (pageCount <= 1 || this._loopPage >= pageCount)) {
+      this._loopPage = null;
+    }
+    this.onSectionLoopChange(this.getSectionLoopRange());
+  }
+
   _pushUndoSnapshot() {
     this._undoStack.push(cloneSequencerState(this.state));
     if (this._undoStack.length > MAX_UNDO_HISTORY) {
@@ -172,6 +204,7 @@ export class SequencerView {
     if (!this._undoStack.length) return false;
     this.state = this._undoStack.pop();
     this._clampPageIndex();
+    this._syncSectionLoop();
     this.renderAll();
     this.onTrackMixChange(this.state.muted, this.state.soloed);
     this.onStateChange(this.state, { preservePhase: true });
@@ -180,10 +213,14 @@ export class SequencerView {
 
   setState(nextState, { clearUndo = false } = {}) {
     this.state = cloneSequencerState(nextState);
-    if (clearUndo) this._undoStack = [];
+    if (clearUndo) {
+      this._undoStack = [];
+      this._loopPage = null;
+    }
     this._copyMode = false;
     this._ensureSelectedPadVisible();
     this._clampPageIndex();
+    this._syncSectionLoop();
     this.renderAll();
   }
 
@@ -199,6 +236,7 @@ export class SequencerView {
       if (next !== this._stepsPerPage) {
         this._stepsPerPage = next;
         this._clampPageIndex();
+        this._syncSectionLoop();
       }
       this._ensureSelectedPadVisible();
       this.renderAll();
@@ -436,8 +474,8 @@ export class SequencerView {
       }
     });
 
-    // Transport buttons
-    this.playBtn.addEventListener('click', () => this.onTogglePlay());
+    // Transport buttons (start playback from the currently viewed bar/section!)
+    this.playBtn.addEventListener('click', () => this.onTogglePlay(this.getStartRatio()));
     this.metroBtn.addEventListener('click', () => this.onToggleMetronome());
 
     // BPM scrub / tap tempo pill
@@ -490,7 +528,9 @@ export class SequencerView {
             this._pushUndoSnapshot();
             copyPatternToSlot(this.state, this.state.activeSlot, slot);
             this.state.activeSlot = slot;
+            this._loopPage = null;
             this._clampPageIndex();
+            this._syncSectionLoop();
             this.renderAll();
             this.onStateChange(this.state, { preservePhase: true, statusWord: `COPIED → ${slot}` });
           } else {
@@ -500,7 +540,9 @@ export class SequencerView {
         }
         if (slot === this.state.activeSlot) return;
         this.state.activeSlot = slot;
+        this._loopPage = null;
         this._clampPageIndex();
+        this._syncSectionLoop();
         this.renderAll();
         this.onStateChange(this.state, { preservePhase: true });
       });
@@ -515,6 +557,7 @@ export class SequencerView {
         this._pushUndoSnapshot();
         setPatternBars(pat, nextBars);
         this._clampPageIndex();
+        this._syncSectionLoop();
         this.renderAll();
         this.onStateChange(this.state, { preservePhase: true });
       });
@@ -605,6 +648,8 @@ export class SequencerView {
       if (!patternHasSteps(pat)) return;
       this._pushUndoSnapshot();
       clearPattern(pat);
+      this._loopPage = null;
+      this._syncSectionLoop();
       this.renderAll();
       this.onStateChange(this.state, { preservePhase: true, statusWord: 'CLEARED' });
     });
@@ -618,6 +663,9 @@ export class SequencerView {
     this.followBtn.addEventListener('click', () => {
       this._followPlayhead = !this._followPlayhead;
       this._renderPageControlsAndRuler();
+      if (this._followPlayhead) {
+        this._updatePlayheadHighlight();
+      }
     });
 
     // Parameter Mode Tabs (VEL / NUDGE / ROLL / PITCH / PROB / FILT)
@@ -873,13 +921,29 @@ export class SequencerView {
     this.pageBarEl.hidden = !showPageBar;
     this.pageTabsEl.innerHTML = '';
 
+    if (this._loopPage !== null && (!showPageBar || this._loopPage >= pageCount)) {
+      this._loopPage = null;
+      this.onSectionLoopChange(null);
+    }
+
     if (showPageBar) {
       for (let p = 0; p < pageCount; p++) {
+        const isActive = p === this._pageIndex;
+        const isLooped = p === this._loopPage;
+        const item = document.createElement('div');
+        item.className = `seq-page-item${isLooped ? ' is-looped' : ''}`;
+
+        const loopTag = document.createElement('span');
+        loopTag.className = 'seq-page-loop-tag';
+        loopTag.setAttribute('aria-hidden', 'true');
+        loopTag.textContent = 'LOOP';
+
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `seq-page-btn${p === this._pageIndex ? ' is-active' : ''}`;
+        btn.className = `seq-page-btn${isActive ? ' is-active' : ''}${isLooped ? ' is-looped' : ''}`;
         btn.setAttribute('role', 'tab');
-        btn.setAttribute('aria-selected', String(p === this._pageIndex));
+        btn.setAttribute('aria-selected', String(isActive));
+        btn.title = 'Tap to view · Hold to loop this bar';
         if (cols === 8) {
           const barNum = Math.floor(p / 2) + 1;
           const half = (p % 2) + 1;
@@ -887,12 +951,69 @@ export class SequencerView {
         } else {
           btn.textContent = `BAR ${p + 1}`;
         }
-        btn.addEventListener('click', () => {
+
+        let holdTimer = null;
+        let holdTriggered = false;
+        let startX = 0;
+        let startY = 0;
+        const cancelHold = () => {
+          if (holdTimer !== null) {
+            window.clearTimeout(holdTimer);
+            holdTimer = null;
+          }
+          btn.classList.remove('is-holding');
+        };
+
+        btn.addEventListener('pointerdown', (e) => {
+          if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+          cancelHold();
+          holdTriggered = false;
+          startX = e.clientX;
+          startY = e.clientY;
+          btn.classList.add('is-holding');
+          holdTimer = window.setTimeout(() => {
+            holdTimer = null;
+            holdTriggered = true;
+            btn.classList.remove('is-holding');
+            if (navigator.vibrate) {
+              try {
+                navigator.vibrate(12);
+              } catch (_) {}
+            }
+            this._loopPage = this._loopPage === p ? null : p;
+            this._syncSectionLoop();
+            this._renderPageControlsAndRuler();
+          }, PAGE_HOLD_LOOP_MS);
+        });
+
+        btn.addEventListener('pointermove', (e) => {
+          if (holdTimer === null) return;
+          const dx = e.clientX - startX;
+          const dy = e.clientY - startY;
+          if (dx * dx + dy * dy > 100) {
+            cancelHold();
+          }
+        });
+
+        btn.addEventListener('pointerup', cancelHold);
+        btn.addEventListener('pointercancel', cancelHold);
+        btn.addEventListener('pointerleave', cancelHold);
+        btn.addEventListener('contextmenu', (e) => e.preventDefault());
+
+        btn.addEventListener('click', (e) => {
+          if (holdTriggered) {
+            holdTriggered = false;
+            e.preventDefault();
+            return;
+          }
           this._pageIndex = p;
           this._renderPageControlsAndRuler();
           this.renderGridAndParams();
         });
-        this.pageTabsEl.appendChild(btn);
+
+        item.appendChild(loopTag);
+        item.appendChild(btn);
+        this.pageTabsEl.appendChild(item);
       }
 
       this.followBtn.classList.toggle('is-active', this._followPlayhead);

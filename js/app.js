@@ -1993,9 +1993,13 @@ class QuickDrumApp {
         this.looper.setTrackMix(this.seqState.muted, this.seqState.soloed);
         this._persistSequencerState();
       },
-      onTogglePlay: async () => {
+      onSectionLoopChange: (range) => {
+        this.looper.setSectionLoop(range);
+        if (this.timeline) this.timeline.draw();
+      },
+      onTogglePlay: async (startRatio = 0) => {
         await this.engine.unlock();
-        this._toggleSequencerPlayback();
+        this._toggleSequencerPlayback(startRatio);
       },
       onToggleMetronome: async () => {
         await this.engine.unlock();
@@ -2039,7 +2043,7 @@ class QuickDrumApp {
     if (this.timeline) this.timeline.draw();
   }
 
-  _toggleSequencerPlayback() {
+  _toggleSequencerPlayback(startRatio = null) {
     const pat = getActivePattern(this.seqState);
     const compiled = compilePatternToEvents(pat, this.looper.bpm);
     const isPlaying = this.looper.state === 'playing' || this.looper.state === 'overdub';
@@ -2047,8 +2051,10 @@ class QuickDrumApp {
       if (!this.looper.bpmLocked || (this.looper.events.length === 0 && compiled.events.length > 0)) {
         this._syncSequencerToLooper({ preservePhase: false });
       }
+      this.looper.setSectionLoop(this.seqView ? this.seqView.getSectionLoopRange() : null);
     }
-    this.looper.toggleSequencerPlay(compiled.loopDuration);
+    const ratio = startRatio !== null ? startRatio : (this.seqView ? this.seqView.getStartRatio() : 0);
+    this.looper.toggleSequencerPlay(compiled.loopDuration, ratio);
     if (this.timeline) this.timeline.draw();
   }
 
