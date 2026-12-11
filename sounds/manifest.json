@@ -39,6 +39,16 @@
       "color": "amber",
       "choke": "",
       "publishedAt": 1797015733170
+    },
+    {
+      "id": "pub_1797015972315_vfxg",
+      "name": "KICK 1",
+      "shortLabel": "KICK 1",
+      "category": "Kicks",
+      "file": "sounds/pub_1797015972315_vfxg-kick-1.wav",
+      "color": "amber",
+      "choke": "",
+      "publishedAt": 1797015974261
     }
   ]
 }
