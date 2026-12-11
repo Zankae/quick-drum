@@ -233,8 +233,48 @@
           "choke": "A"
         }
       ],
+      "masterFx": {
+        "bypassed": false,
+        "eq": {
+          "enabled": false,
+          "hpf": 20,
+          "lpf": 20000,
+          "lowGain": 0,
+          "lowFreq": 90,
+          "lowMidGain": 0,
+          "lowMidFreq": 450,
+          "highMidGain": 0,
+          "highMidFreq": 2500,
+          "highGain": 0,
+          "highFreq": 6500
+        },
+        "comp": {
+          "enabled": true,
+          "threshold": -20,
+          "ratio": 4,
+          "attack": 0.008,
+          "release": 0.12,
+          "makeup": 3
+        },
+        "tape": {
+          "enabled": true,
+          "mode": "reel",
+          "drive": 0.35,
+          "wow": 0.28,
+          "hiss": 0.18,
+          "age": 0.25
+        },
+        "reverb": {
+          "enabled": true,
+          "mix": 0.28,
+          "decay": 0.1618723680919729,
+          "hpf": 160,
+          "damp": 14000,
+          "preDelay": 0.012
+        }
+      },
       "publishedAt": 1797015982836,
-      "updatedAt": 1797022616689
+      "updatedAt": 1797032695178
     }
   ]
 }
