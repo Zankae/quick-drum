@@ -43,6 +43,17 @@
       "color": "amber",
       "choke": "",
       "publishedAt": 1797015733170
+    },
+    {
+      "id": "pub_1797022042736_ktp8",
+      "name": "HARD KICK 1",
+      "shortLabel": "HARD KICK 1",
+      "category": "Kicks",
+      "file": "sounds/pub_1797022042736_ktp8-hard-kick-1.wav",
+      "sha256": "e41202cf95d048ab528822399f18a396519227742df0179fc9cfe6eaf1783f11",
+      "color": "amber",
+      "choke": "",
+      "publishedAt": 1797022044392
     }
   ]
 }
