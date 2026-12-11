@@ -888,7 +888,6 @@ export class SequencerView {
           btn.textContent = `BAR ${p + 1}`;
         }
         btn.addEventListener('click', () => {
-          this._followPlayhead = false;
           this._pageIndex = p;
           this._renderPageControlsAndRuler();
           this.renderGridAndParams();
