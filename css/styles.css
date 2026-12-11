@@ -316,8 +316,8 @@ input:focus-visible {
   top: calc(100% + 8px);
   left: 50%;
   transform: translateX(-50%) translateY(-4px) scale(0.98);
-  width: 248px;
-  padding: 6px;
+  width: 320px;
+  padding: 8px;
   border-radius: var(--radius-lg);
   background: var(--bg-popover);
   border: 1px solid var(--hairline-strong);
@@ -346,9 +346,10 @@ input:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   width: 100%;
-  height: 38px;
-  padding: 0 10px 0 12px;
+  height: 36px;
+  padding: 0 8px 0 10px;
   border-radius: var(--radius-sm);
   font-size: 13px;
   font-weight: 500;
@@ -374,15 +375,20 @@ input:focus-visible {
 }
 
 .preset-item-delete {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: 6px;
   color: var(--ink-muted);
-  margin-left: 6px;
+  margin-left: 0;
   flex: 0 0 auto;
+}
+
+.preset-item-delete svg {
+  width: 13px;
+  height: 13px;
 }
 
 .preset-item-delete:hover {
@@ -420,15 +426,16 @@ input:focus-visible {
 }
 
 .preset-save-btn {
-  height: 34px;
-  padding: 0 12px;
+  height: 32px;
+  padding: 0 10px;
   border-radius: var(--radius-sm);
   background: var(--btn-bg);
   border: 1px solid var(--btn-border);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+  white-space: nowrap;
   color: var(--ink-primary);
   transition: background-color 140ms ease, color 140ms ease;
 }
@@ -1466,8 +1473,8 @@ input:focus-visible {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  width: 258px;
-  padding: 6px;
+  width: 316px;
+  padding: 8px;
   border-radius: var(--radius-lg);
   background: var(--bg-popover);
   border: 1px solid var(--hairline-strong);
@@ -1497,6 +1504,7 @@ input:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   width: 100%;
   height: 36px;
   padding: 0 8px 0 11px;
@@ -1532,7 +1540,7 @@ input:focus-visible {
   justify-content: center;
   border-radius: 6px;
   color: var(--ink-muted);
-  margin-left: 6px;
+  margin-left: 0;
   flex: 0 0 auto;
 }
 
@@ -1546,22 +1554,13 @@ input:focus-visible {
   background: rgba(224, 67, 62, 0.14);
 }
 
-.sound-restore-btn {
-  width: 100%;
-  height: 34px;
-  border-radius: var(--radius-sm);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-secondary);
-  background: var(--bg-well);
-  border: 1px solid var(--hairline);
-}
-
-.sound-restore-btn:hover {
-  color: var(--ink-primary);
-  border-color: var(--hairline-strong);
+.sound-empty-msg {
+  padding: 16px 10px;
+  text-align: center;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+  user-select: none;
 }
 
 .sound-popover-actions {
@@ -2102,7 +2101,6 @@ input:focus-visible {
   .sound-popover {
     left: 0;
     right: auto;
-    width: min(258px, calc(100vw - 44px));
   }
 
   .editor-body {
@@ -3078,14 +3076,6 @@ input:focus-visible {
 }
 
 /* Sound Library Row Enhancements */
-.sound-popover {
-  width: 288px;
-}
-
-.sound-item {
-  gap: 6px;
-}
-
 .sound-item-publish {
   width: 24px;
   height: 24px;
@@ -3110,10 +3100,6 @@ input:focus-visible {
 
 .sound-item-publish.is-busy svg {
   animation: spin 0.9s linear infinite;
-}
-
-.sound-item-delete {
-  margin-left: 0;
 }
 
 /* Inline Confirmation for Deleting GitHub Public Sound */
@@ -3440,12 +3426,6 @@ input:focus-visible {
 .sync-btn:disabled {
   opacity: 0.45;
   cursor: default;
-}
-
-@media (max-width: 680px) {
-  .sound-popover {
-    width: min(292px, calc(100vw - 36px));
-  }
 }
 
 /* ==========================================================================
@@ -4035,28 +4015,6 @@ input:focus-visible {
   display: inline-block;
 }
 
-.preset-popover {
-  width: 320px;
-  padding: 8px;
-}
-
-.preset-item {
-  gap: 6px;
-  height: 36px;
-  padding: 0 8px 0 10px;
-}
-
-.preset-item-delete {
-  width: 24px;
-  height: 24px;
-  margin-left: 0;
-}
-
-.preset-item-delete svg {
-  width: 13px;
-  height: 13px;
-}
-
 /* Horizontal Scrollable Category Filter Strip */
 .cat-strip {
   display: flex;
@@ -4221,13 +4179,6 @@ input:focus-visible {
   padding: 0 2px 2px;
 }
 
-.preset-save-btn {
-  height: 32px;
-  padding: 0 10px;
-  font-size: 10.5px;
-  white-space: nowrap;
-}
-
 .preset-save-btn.is-public {
   border-color: color-mix(in srgb, var(--led-sage) 42%, var(--btn-border));
   background: color-mix(in srgb, var(--led-sage) 10%, var(--btn-bg));
@@ -4246,11 +4197,6 @@ input:focus-visible {
 }
 
 /* Sound Library Popover Category Save Footer */
-.sound-popover {
-  width: 316px;
-  padding: 8px;
-}
-
 .sound-save-cat-row {
   display: flex;
   align-items: center;

@@ -111,7 +111,6 @@ export class Looper {
           padIndex: ev.padIndex,
           velocity: ev.velocity,
           time: this.getEventOffset(ev),
-          duration: ev.duration ?? null,
         }))
         .sort((a, b) => a.time - b.time),
     };
@@ -136,9 +135,6 @@ export class Looper {
       this.loopDuration *= ratio;
       for (const ev of this.events) {
         ev.rawTime *= ratio;
-        if (typeof ev.duration === 'number') {
-          ev.duration *= ratio;
-        }
       }
 
       if (this.state === 'playing' || this.state === 'overdub') {
@@ -329,8 +325,6 @@ export class Looper {
           padIndex,
           velocity,
           rawTime: 0,
-          duration: null,
-          _liveStartTime: now,
           takeId: 0,
           recordedInCycle: 0,
           _wrappedFromCycle: null,
@@ -358,8 +352,6 @@ export class Looper {
         padIndex,
         velocity,
         rawTime,
-        duration: null,
-        _liveStartTime: now,
         takeId: 0,
         recordedInCycle: 0,
         _wrappedFromCycle: null,
@@ -386,8 +378,6 @@ export class Looper {
         padIndex,
         velocity,
         rawTime: offset,
-        duration: null,
-        _liveStartTime: now,
         takeId: this.currentTakeId,
         recordedInCycle: currentCycle,
         _wrappedFromCycle: null,
@@ -397,21 +387,6 @@ export class Looper {
         ev._wrappedFromCycle = currentCycle;
       }
       this.events.push(ev);
-    }
-  }
-
-  /**
-   * Stamps hold duration on all open live-recorded hits for a pad (GATE mode).
-   */
-  releaseLiveHit(padIndex) {
-    if (!this.engine.ctx || !this.events.length) return;
-    const now = this.engine.currentTime;
-    for (let i = this.events.length - 1; i >= 0; i--) {
-      const ev = this.events[i];
-      if (ev.padIndex === padIndex && typeof ev._liveStartTime === 'number') {
-        ev.duration = Math.max(0.012, now - ev._liveStartTime);
-        ev._liveStartTime = null;
-      }
     }
   }
 
@@ -595,7 +570,7 @@ export class Looper {
         const off = this.getEventOffset(ev);
         if (this._shouldSkipEventInCycle(ev, 0, off)) continue;
         if (off <= overshoot) {
-          this.onTriggerPad(ev.padIndex, now, ev.velocity, true, ev.duration ?? null);
+          this.onTriggerPad(ev.padIndex, now, ev.velocity, true);
         }
       }
       this._lastScheduledAbs = now;
@@ -726,7 +701,7 @@ export class Looper {
             const evAbs = cycleOrigin + offset;
 
             if (evAbs > winStart && evAbs <= winEnd) {
-              this.onTriggerPad(ev.padIndex, evAbs, ev.velocity, true, ev.duration ?? null);
+              this.onTriggerPad(ev.padIndex, evAbs, ev.velocity, true);
             }
           }
         }

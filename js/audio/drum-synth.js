@@ -13,6 +13,8 @@
  * real-time waveform oscilloscope, pad assignment, and .wav download are 100% identical.
  */
 
+import { createRng } from './dsp-utils.js';
+
 export const SYNTH_WAVEFORMS = [
   { id: 'sine', label: 'Sine', icon: 'waveSine' },
   { id: 'triangle', label: 'Triangle', icon: 'waveTriangle' },
@@ -278,15 +280,6 @@ export function cloneSynthPatch(patch) {
     patchName: patch.patchName || 'SYNTH DRUM',
     drive: patch.drive ?? 0,
     oscs: patch.oscs.map((o) => createDefaultOsc({ ...o })),
-  };
-}
-
-// Deterministic PRNG for noise oscillators (reproducible stereo decorrelation)
-function createRng(seed) {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return (s / 4294967296) * 2 - 1;
   };
 }
 

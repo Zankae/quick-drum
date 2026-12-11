@@ -20,6 +20,7 @@ import {
   SOUND_CATEGORIES,
 } from '../state/presets.js';
 import { ICONS } from './icons.js';
+import { describeArc, normToValue, updateKnobVisual, valueToNorm } from './knob-utils.js';
 
 const OSC_KNOBS = [
   {
@@ -111,54 +112,6 @@ const DRIVE_SPEC = {
   curve: 'lin',
   format: (v) => `${Math.round(v * 100)}%`,
 };
-
-function valueToNorm(spec, val) {
-  const clamped = Math.max(spec.min, Math.min(spec.max, val));
-  if (spec.curve === 'log') {
-    const minL = Math.log(Math.max(1e-5, spec.min));
-    const maxL = Math.log(Math.max(1e-5, spec.max));
-    return (Math.log(Math.max(1e-5, clamped)) - minL) / (maxL - minL);
-  }
-  const lin = (clamped - spec.min) / (spec.max - spec.min);
-  if (spec.curve === 'exp') {
-    return Math.sqrt(Math.max(0, lin));
-  }
-  return lin;
-}
-
-function normToValue(spec, norm) {
-  const n = Math.max(0, Math.min(1, norm));
-  let val;
-  if (spec.curve === 'log') {
-    const minL = Math.log(Math.max(1e-5, spec.min));
-    const maxL = Math.log(Math.max(1e-5, spec.max));
-    val = Math.exp(minL + n * (maxL - minL));
-  } else {
-    const curved = spec.curve === 'exp' ? n * n : n;
-    val = spec.min + curved * (spec.max - spec.min);
-  }
-  if (spec.step) {
-    val = Math.round(val / spec.step) * spec.step;
-  }
-  if (spec.bipolar && Math.abs(val) < (spec.max - spec.min) * 0.025) {
-    val = 0;
-  }
-  return Math.max(spec.min, Math.min(spec.max, val));
-}
-
-function polarToCartesian(cx, cy, r, angleDeg) {
-  const rad = ((angleDeg - 90) * Math.PI) / 180;
-  return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
-}
-
-function describeArc(cx, cy, r, startAngle, endAngle) {
-  if (Math.abs(endAngle - startAngle) < 0.5) return '';
-  const start = polarToCartesian(cx, cy, r, startAngle);
-  const end = polarToCartesian(cx, cy, r, endAngle);
-  const sweep = endAngle > startAngle ? 1 : 0;
-  const largeArc = Math.abs(endAngle - startAngle) > 180 ? 1 : 0;
-  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} ${sweep} ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
-}
 
 export class DrumSynthView {
   constructor({
@@ -277,7 +230,7 @@ export class DrumSynthView {
       () => this.patch.drive,
       (val, isDragging) => {
         this.patch.drive = val;
-        this._updateKnobVisual(this._driveRef, val);
+        updateKnobVisual(this._driveRef, val);
         if (isDragging) {
           this.scheduleRerenderPreview();
         } else {
@@ -382,7 +335,7 @@ export class DrumSynthView {
         (val, isDragging) => {
           const osc = this.patch.oscs[oscIdx];
           osc[spec.key] = val;
-          this._updateKnobVisual(ref, val);
+          updateKnobVisual(ref, val);
           if (isDragging) {
             this.scheduleRerenderPreview();
           } else {
@@ -887,7 +840,7 @@ export class DrumSynthView {
 
   _syncUI() {
     this.templateSelect.value = this.activeTemplateId;
-    this._updateKnobVisual(this._driveRef, this.patch.drive);
+    updateKnobVisual(this._driveRef, this.patch.drive);
     for (let i = 0; i < 3; i++) {
       this._syncOscCard(i);
     }
@@ -909,20 +862,7 @@ export class DrumSynthView {
     }
 
     for (const [key, ref] of ui.knobMap.entries()) {
-      this._updateKnobVisual(ref, osc[key] ?? ref.spec.defaultVal);
-    }
-  }
-
-  _updateKnobVisual(ref, val) {
-    const norm = valueToNorm(ref.spec, val);
-    const angle = -135 + norm * 270;
-    ref.pointer.style.transform = `rotate(${angle.toFixed(1)}deg)`;
-    ref.readout.textContent = ref.spec.format(val);
-    ref.dial.setAttribute('aria-valuenow', String(Number(val.toFixed(3))));
-    if (ref.spec.bipolar) {
-      ref.arcVal.setAttribute('d', describeArc(27, 27, 23, 0, angle));
-    } else {
-      ref.arcVal.setAttribute('d', describeArc(27, 27, 23, -135, angle));
+      updateKnobVisual(ref, osc[key] ?? ref.spec.defaultVal);
     }
   }
 

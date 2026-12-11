@@ -124,7 +124,6 @@ const DEFAULT_PAD_PARAMS = {
   reverb: 0,
   echo: 0,
   reverse: false,
-  gate: false,
 };
 
 const SHA256_K = new Uint32Array([
@@ -248,6 +247,7 @@ export function normalizeParamsSignature(params) {
   const diff = {};
   const keys = Object.keys(params).sort();
   for (const key of keys) {
+    if (!(key in DEFAULT_PAD_PARAMS)) continue;
     const val = params[key];
     if (val === undefined || val === null) continue;
     const def = DEFAULT_PAD_PARAMS[key];
@@ -394,7 +394,6 @@ function normalizePublicEntries(list) {
       sourceType: 'public',
       visibility: 'public',
       origin: 'github',
-      builtinId: null,
       sampleId: item.id,
       file: item.file,
       sha256: typeof item.sha256 === 'string' && item.sha256 ? item.sha256 : null,

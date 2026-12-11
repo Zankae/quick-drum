@@ -1,13 +1,11 @@
 /**
- * Quick Drum — Pad Schema & Built-In Presets
+ * Quick Drum — Pad Schema & Init Preset
  *
  * Grid visual layout (MPC bottom-to-top numbering):
  *   Row 0 (top):    Pad 7 [idx 0] | Pad 8 [idx 1] | Pad 9 [idx 2]
  *   Row 1 (middle): Pad 4 [idx 3] | Pad 5 [idx 4] | Pad 6 [idx 5]
  *   Row 2 (bottom): Pad 1 [idx 6] | Pad 2 [idx 7] | Pad 3 [idx 8]
  */
-
-import { BUILTIN_SOUNDS } from '../audio/synth-drums.js';
 
 export const PAD_DISPLAY_NUMBERS = [7, 8, 9, 4, 5, 6, 1, 2, 3];
 
@@ -39,25 +37,7 @@ export const PRESET_CATEGORIES = [
   'Experimental',
 ];
 
-const BUILTIN_SOUND_CATEGORIES = {
-  kick: 'Kicks',
-  snare: 'Snares',
-  'closed-hh': 'Hi-Hats',
-  'open-hh': 'Hi-Hats',
-  crash: 'Cymbals',
-  ride: 'Cymbals',
-  clap: 'Claps',
-  rim: 'Perc',
-  'tom-hi': 'Toms',
-  'tom-lo': 'Toms',
-  shaker: 'Perc',
-  'sub-808': '808 / Bass',
-};
-
-export function inferSoundCategory(name = '', builtinId = null) {
-  if (builtinId && BUILTIN_SOUND_CATEGORIES[builtinId]) {
-    return BUILTIN_SOUND_CATEGORIES[builtinId];
-  }
+export function inferSoundCategory(name = '') {
   const s = String(name || '').toLowerCase();
   if (/\b(808|sub|bass)\b/.test(s)) return '808 / Bass';
   if (/\b(kick|bd|kck)\b|kick/.test(s)) return 'Kicks';
@@ -71,9 +51,9 @@ export function inferSoundCategory(name = '', builtinId = null) {
   return 'Other';
 }
 
-export function normalizeSoundCategory(category, name = '', builtinId = null) {
+export function normalizeSoundCategory(category, name = '') {
   if (category && SOUND_CATEGORIES.includes(category)) return category;
-  return inferSoundCategory(name, builtinId);
+  return inferSoundCategory(name);
 }
 
 export function normalizePresetCategory(category) {
@@ -82,20 +62,7 @@ export function normalizePresetCategory(category) {
 }
 
 export function createDefaultSoundLibrary() {
-  return BUILTIN_SOUNDS.map((s) => ({
-    id: `builtin:${s.id}`,
-    name: s.label,
-    shortLabel: s.shortLabel,
-    category: inferSoundCategory(s.label, s.id),
-    sourceType: 'builtin',
-    visibility: 'public',
-    origin: 'builtin',
-    builtinId: s.id,
-    sampleId: null,
-    file: null,
-    color: s.color || 'amber',
-    choke: s.choke || '',
-  }));
+  return [];
 }
 
 export const PAD_COLORS = [
@@ -108,12 +75,11 @@ export const PAD_COLORS = [
 ];
 
 export function createDefaultPad(index, overrides = {}) {
-  return {
+  const pad = {
     index,
     name: '',
-    sourceType: 'empty', // 'empty' | 'builtin' | 'custom' | 'public'
+    sourceType: 'empty', // 'empty' | 'custom' | 'public'
     visibility: 'public', // 'public' | 'private'
-    builtinId: null,
     sampleId: null,
     publicFile: null,
     color: 'amber',
@@ -132,83 +98,31 @@ export function createDefaultPad(index, overrides = {}) {
     reverb: 0,      // 0 .. 1
     echo: 0,        // 0 .. 1 (tempo-synced dub delay send)
     reverse: false,
-    gate: false,
     choke: '',      // '' | 'A' | 'B'
-    ...overrides,
   };
+
+  if (overrides && typeof overrides === 'object') {
+    for (const key of Object.keys(pad)) {
+      if (key in overrides && overrides[key] !== undefined) {
+        pad[key] = overrides[key];
+      }
+    }
+  }
+  pad.index = index;
+
+  // Gracefully clear any legacy built-in pad slots from older saved kits
+  if (pad.sourceType !== 'custom' && pad.sourceType !== 'public') {
+    pad.sourceType = 'empty';
+    pad.name = '';
+    pad.sampleId = null;
+    pad.publicFile = null;
+  }
+
+  return pad;
 }
 
 export function createEmptyPads() {
   return Array.from({ length: 9 }, (_, i) => createDefaultPad(i));
-}
-
-function createBasicDrumsPads() {
-  const pads = createEmptyPads();
-
-  // Top row: Crash (07), Empty (08), Ride (09)
-  pads[0] = createDefaultPad(0, {
-    name: 'CRASH',
-    sourceType: 'builtin',
-    builtinId: 'crash',
-    color: 'ivory',
-    gain: -2,
-    pan: -0.25,
-    reverb: 0.14,
-  });
-
-  pads[2] = createDefaultPad(2, {
-    name: 'RIDE',
-    sourceType: 'builtin',
-    builtinId: 'ride',
-    color: 'sage',
-    gain: -2,
-    pan: 0.28,
-    reverb: 0.1,
-  });
-
-  // Middle row: Empty (04), Empty (05), Open HH (06)
-  pads[5] = createDefaultPad(5, {
-    name: 'OPEN HH',
-    sourceType: 'builtin',
-    builtinId: 'open-hh',
-    color: 'steel',
-    gain: -2,
-    pan: 0.16,
-    choke: 'A',
-    reverb: 0.06,
-  });
-
-  // Bottom row: Kick (01), Snare (02), Closed HH (03)
-  pads[6] = createDefaultPad(6, {
-    name: 'KICK',
-    sourceType: 'builtin',
-    builtinId: 'kick',
-    color: 'amber',
-    gain: 1,
-    pan: 0,
-  });
-
-  pads[7] = createDefaultPad(7, {
-    name: 'SNARE',
-    sourceType: 'builtin',
-    builtinId: 'snare',
-    color: 'sand',
-    gain: 0,
-    pan: 0,
-    reverb: 0.12,
-  });
-
-  pads[8] = createDefaultPad(8, {
-    name: 'CLSD HH',
-    sourceType: 'builtin',
-    builtinId: 'closed-hh',
-    color: 'steel',
-    gain: -2.5,
-    pan: 0.16,
-    choke: 'A',
-  });
-
-  return pads;
 }
 
 export function getBuiltinPresets() {
@@ -222,16 +136,6 @@ export function getBuiltinPresets() {
       builtin: true,
       bpm: 116,
       pads: createEmptyPads(),
-    },
-    {
-      id: 'basic-drums',
-      name: 'Basic Drums',
-      category: 'Essential',
-      visibility: 'public',
-      origin: 'builtin',
-      builtin: true,
-      bpm: 116,
-      pads: createBasicDrumsPads(),
     },
   ];
 }

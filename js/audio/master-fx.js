@@ -12,6 +12,8 @@
  * and OfflineAudioContext .wav Loop Export.
  */
 
+import { createRng } from './dsp-utils.js';
+
 export function createDefaultMasterFx() {
   return {
     eq: {
@@ -174,14 +176,6 @@ function getTapeSaturationCurve(mode, drive) {
 
   tapeCurveCache.set(key, curve);
   return curve;
-}
-
-function createRng(seed) {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return (s / 4294967296) * 2 - 1;
-  };
 }
 
 function createTapeHissBuffer(ctx, durationSec = 4.0) {

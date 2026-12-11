@@ -4,8 +4,8 @@
  * and bit-identical OfflineAudioContext WAV export.
  */
 
+import { createReverbImpulse } from './dsp-utils.js';
 import { cloneMasterFx, createDefaultMasterFx, MasterFxRack } from './master-fx.js';
-import { createReverbImpulse, renderBuiltinSound } from './synth-drums.js';
 
 const reversedCache = new WeakMap();
 const driveCurveCache = new Map();
@@ -112,7 +112,7 @@ export function evaluateEnvelopeAt(tSec, env) {
 
 /**
  * Pure voice scheduler — works on both live AudioContext and OfflineAudioContext.
- * Returns a handle allowing Gate release or Choke cutoff.
+ * Returns a handle allowing Choke Group cutoff.
  */
 export function schedulePadVoice({
   ctx,
@@ -124,7 +124,6 @@ export function schedulePadVoice({
   startTime,
   velocity = 1,
   chokeRegistry = null,
-  holdDuration = null,
 }) {
   if (!buffer || !pad) return null;
 
@@ -223,11 +222,11 @@ export function schedulePadVoice({
   tailNode.connect(envGain);
   tailNode = envGain;
 
-  // 5. Choke / Gate Release Gain stage
-  const gateGain = ctx.createGain();
-  gateGain.gain.setValueAtTime(1, when);
-  tailNode.connect(gateGain);
-  tailNode = gateGain;
+  // 5. Choke Group Gain stage
+  const chokeGain = ctx.createGain();
+  chokeGain.gain.setValueAtTime(1, when);
+  tailNode.connect(chokeGain);
+  tailNode = chokeGain;
 
   // 6. Stereo Pan
   if (typeof ctx.createStereoPanner === 'function' && Math.abs(pad.pan || 0) > 0.01) {
@@ -259,35 +258,17 @@ export function schedulePadVoice({
   source.start(when, offsetSec, Math.min(rawDurSec, effectiveStopSec * rate + 0.02));
 
   let choked = false;
-  let releasedAt = Infinity;
   const handle = {
     source,
     chokeAt(t) {
-      const cutTime = Math.max(t, ctx.currentTime);
-      if (choked || cutTime >= releasedAt) return;
+      if (choked) return;
       choked = true;
-      releasedAt = cutTime;
+      const cutTime = Math.max(t, ctx.currentTime);
       try {
-        gateGain.gain.cancelScheduledValues(cutTime);
-        gateGain.gain.setValueAtTime(Math.max(0.0001, gateGain.gain.value || 1), cutTime);
-        gateGain.gain.linearRampToValueAtTime(0, cutTime + 0.009);
+        chokeGain.gain.cancelScheduledValues(cutTime);
+        chokeGain.gain.setValueAtTime(Math.max(0.0001, chokeGain.gain.value || 1), cutTime);
+        chokeGain.gain.linearRampToValueAtTime(0, cutTime + 0.009);
         source.stop(cutTime + 0.012);
-      } catch (_) {
-        // Ignore already-stopped source
-      }
-    },
-    releaseAt(t) {
-      if (!pad.gate || choked) return;
-      const relTime = Math.max(t, ctx.currentTime);
-      if (relTime >= releasedAt) return;
-      releasedAt = relTime;
-      const relDur = 0.035;
-      try {
-        gateGain.gain.cancelScheduledValues(relTime);
-        gateGain.gain.setValueAtTime(Math.max(0.0001, gateGain.gain.value || 1), relTime);
-        gateGain.gain.exponentialRampToValueAtTime(0.0001, relTime + relDur);
-        gateGain.gain.linearRampToValueAtTime(0, relTime + relDur + 0.004);
-        source.stop(relTime + relDur + 0.008);
       } catch (_) {
         // Ignore already-stopped source
       }
@@ -304,10 +285,6 @@ export function schedulePadVoice({
         if (idx !== -1) arr.splice(idx, 1);
       }
     };
-  }
-
-  if (pad.gate && typeof holdDuration === 'number' && holdDuration > 0) {
-    handle.releaseAt(when + holdDuration);
   }
 
   return handle;
@@ -360,9 +337,7 @@ export class AudioEngine {
     this.echoDelayNode = null;
     this.limiter = null;
     this.bpm = 116;
-    this.builtinBuffers = new Map();
     this.chokeRegistry = new Map();
-    this.activePadVoices = new Map();
     this._unlocked = false;
   }
 
@@ -449,16 +424,6 @@ export class AudioEngine {
     return this.ensureContext().currentTime;
   }
 
-  getBuiltinBuffer(soundId) {
-    if (!soundId) return null;
-    const ctx = this.ensureContext();
-    if (!this.builtinBuffers.has(soundId)) {
-      const rendered = renderBuiltinSound(ctx, soundId);
-      if (rendered) this.builtinBuffers.set(soundId, rendered);
-    }
-    return this.builtinBuffers.get(soundId) || null;
-  }
-
   async decodeAudioData(arrayBuffer) {
     const ctx = this.ensureContext();
     // Clone buffer because decodeAudioData detaches the original ArrayBuffer
@@ -471,14 +436,13 @@ export class AudioEngine {
     });
   }
 
-  triggerPad(pad, buffer, time = null, velocity = 1, options = {}) {
-    const { fromLooper = false, holdDuration = null } = options || {};
+  triggerPad(pad, buffer, time = null, velocity = 1) {
     const ctx = this.ensureContext();
     if (ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
     }
     const when = time !== null ? time : ctx.currentTime;
-    const handle = schedulePadVoice({
+    return schedulePadVoice({
       ctx,
       masterInput: this.masterInput,
       reverbInput: this.reverbInput,
@@ -488,39 +452,7 @@ export class AudioEngine {
       startTime: when,
       velocity,
       chokeRegistry: this.chokeRegistry,
-      holdDuration,
     });
-
-    if (handle && !fromLooper) {
-      if (!this.activePadVoices.has(pad.index)) {
-        this.activePadVoices.set(pad.index, []);
-      }
-      const list = this.activePadVoices.get(pad.index);
-      list.push(handle);
-      // Trim list length gently
-      if (list.length > 8) list.shift();
-
-      const prevOnEnded = handle.source.onended;
-      handle.source.onended = (ev) => {
-        if (typeof prevOnEnded === 'function') prevOnEnded.call(handle.source, ev);
-        const active = this.activePadVoices.get(pad.index);
-        if (active) {
-          const idx = active.indexOf(handle);
-          if (idx !== -1) active.splice(idx, 1);
-        }
-      };
-    }
-    return handle;
-  }
-
-  releasePad(padIndex) {
-    const list = this.activePadVoices.get(padIndex);
-    if (!list || !list.length || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    for (const h of list) {
-      h.releaseAt(now);
-    }
-    list.length = 0;
   }
 
   /**

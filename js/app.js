@@ -24,7 +24,7 @@ import {
 import {
   clonePads,
   createDefaultPad,
-  createDefaultSoundLibrary,
+  createEmptyPads,
   getBuiltinPresets,
   inferSoundCategory,
   normalizePresetCategory,
@@ -71,13 +71,12 @@ class QuickDrumApp {
     this.userPresets = [];
     this.publicPresets = []; // Synced from GitHub presets/manifest.json
     this.hiddenPublicPresetIds = new Set();
-    this.deletedBuiltinPresetIds = new Set();
-    this.localSoundLibrary = createDefaultSoundLibrary();
+    this.localSoundLibrary = [];
     this.publicSoundLibrary = []; // Synced from GitHub sounds/manifest.json
     this.hiddenPublicIds = new Set();
-    this.activePresetId = 'basic-drums';
+    this.activePresetId = 'init';
     this.activeView = 'pads'; // 'pads' | 'synth' | 'fx'
-    this.pads = clonePads(this.builtinPresets.find((p) => p.id === 'basic-drums').pads);
+    this.pads = createEmptyPads();
     this.masterFxState = createDefaultMasterFx();
     this.customBuffers = new Map(); // sampleId -> AudioBuffer
     this._sampleHashCache = new Map(); // sampleId -> sha256 hex
@@ -103,8 +102,8 @@ class QuickDrumApp {
 
     this.looper = new Looper({
       engine: this.engine,
-      onTriggerPad: (padIndex, audioTime, velocity, fromLooper, holdDuration = null) => {
-        this._triggerPadAudio(padIndex, audioTime, velocity, fromLooper, holdDuration);
+      onTriggerPad: (padIndex, audioTime, velocity, fromLooper) => {
+        this._triggerPadAudio(padIndex, audioTime, velocity, fromLooper);
       },
       onStateChange: (state) => this._renderTransport(state),
       onMetronomeTick: () => this._flashMetronome(),
@@ -396,8 +395,6 @@ class QuickDrumApp {
           cancelHold();
           activePointers.delete(pointerId);
           padEl.classList.remove('is-pressed');
-          this.engine.releasePad(index);
-          this.looper.releaseLiveHit(index);
           this.editor.open(index);
           return;
         }
@@ -460,8 +457,6 @@ class QuickDrumApp {
         cancelHold();
         activePointers.delete(e.pointerId);
         padEl.classList.remove('is-pressed');
-        this.engine.releasePad(index);
-        this.looper.releaseLiveHit(index);
         this._startPadDrag(index, e);
       }
     });
@@ -474,8 +469,6 @@ class QuickDrumApp {
         activePointers.delete(e.pointerId);
         if (activePointers.size === 0) {
           padEl.classList.remove('is-pressed');
-          this.engine.releasePad(index);
-          this.looper.releaseLiveHit(index);
         }
       }
     };
@@ -933,9 +926,6 @@ class QuickDrumApp {
   getPadBuffer(index) {
     const pad = this.pads[index];
     if (!pad || pad.sourceType === 'empty') return null;
-    if (pad.sourceType === 'builtin' && pad.builtinId) {
-      return this.engine.getBuiltinBuffer(pad.builtinId);
-    }
     if ((pad.sourceType === 'custom' || pad.sourceType === 'public') && pad.sampleId) {
       return this.customBuffers.get(pad.sampleId) || null;
     }
@@ -948,18 +938,18 @@ class QuickDrumApp {
     const buf = this.getPadBuffer(index);
     if (!buf) return;
 
-    this.engine.triggerPad(pad, buf, null, velocity, { fromLooper: false });
+    this.engine.triggerPad(pad, buf, null, velocity);
     this._flashPad(index, 0);
     this.looper.recordLiveHit(index, velocity);
     this.timeline.draw();
   }
 
-  _triggerPadAudio(padIndex, audioTime, velocity = 1, fromLooper = false, holdDuration = null) {
+  _triggerPadAudio(padIndex, audioTime, velocity = 1, fromLooper = false) {
     const pad = this.pads[padIndex];
     const buf = this.getPadBuffer(padIndex);
     if (!pad || !buf) return;
 
-    this.engine.triggerPad(pad, buf, audioTime, velocity, { fromLooper, holdDuration });
+    this.engine.triggerPad(pad, buf, audioTime, velocity);
 
     const delayMs = this.engine.ctx
       ? Math.max(0, (audioTime - this.engine.currentTime) * 1000)
@@ -994,15 +984,16 @@ class QuickDrumApp {
     const seen = new Set();
     const merged = [];
 
-    // Built-ins & user's private sounds first
+    // User's private sounds first
     for (const item of this.localSoundLibrary) {
       if (!item || seen.has(item.id)) continue;
+      if (item.sourceType === 'builtin' || item.origin === 'builtin') continue;
       seen.add(item.id);
       merged.push({
         ...item,
-        category: normalizeSoundCategory(item.category, item.name, item.builtinId),
-        visibility: item.visibility || (item.sourceType === 'builtin' ? 'public' : 'private'),
-        origin: item.origin || (item.sourceType === 'builtin' ? 'builtin' : 'local'),
+        category: normalizeSoundCategory(item.category, item.name),
+        visibility: item.visibility || 'private',
+        origin: item.origin || 'local',
       });
     }
 
@@ -1012,7 +1003,7 @@ class QuickDrumApp {
       seen.add(pub.id);
       merged.push({
         ...pub,
-        category: normalizeSoundCategory(pub.category, pub.name, pub.builtinId),
+        category: normalizeSoundCategory(pub.category, pub.name),
       });
     }
 
@@ -1088,7 +1079,7 @@ class QuickDrumApp {
     }
   }
 
-  async _resolveSampleWavBytes(sampleId, builtinId = null) {
+  async _resolveSampleWavBytes(sampleId) {
     if (sampleId) {
       const blobRec = await loadSampleBlob(sampleId);
       if (blobRec && blobRec.arrayBuffer) {
@@ -1104,13 +1095,6 @@ class QuickDrumApp {
       }
       if (this.customBuffers.has(sampleId)) {
         const wavBlob = encodeAudioBufferToWavBlob(this.customBuffers.get(sampleId));
-        return await wavBlob.arrayBuffer();
-      }
-    }
-    if (builtinId) {
-      const builtinBuf = this.engine.getBuiltinBuffer(builtinId);
-      if (builtinBuf) {
-        const wavBlob = encodeAudioBufferToWavBlob(builtinBuf);
         return await wavBlob.arrayBuffer();
       }
     }
@@ -1341,10 +1325,7 @@ class QuickDrumApp {
     let publishedOk = false;
     this._sampleOpsInFlight++;
     try {
-      const arrayBuffer = await this._resolveSampleWavBytes(
-        entry.sampleId,
-        entry.sourceType === 'builtin' ? entry.builtinId : null
-      );
+      const arrayBuffer = await this._resolveSampleWavBytes(entry.sampleId);
 
       if (!arrayBuffer) {
         this._showStatus('ERROR');
@@ -1362,7 +1343,7 @@ class QuickDrumApp {
         published = await publishSoundToGitHub({
           config: cfg,
           name: entry.name,
-          category: normalizeSoundCategory(entry.category, entry.name, entry.builtinId),
+          category: normalizeSoundCategory(entry.category, entry.name),
           color: entry.color || 'amber',
           choke: entry.choke || '',
           params: entry.params || null,
@@ -1399,7 +1380,6 @@ class QuickDrumApp {
       await saveMeta('cachedPublicSounds', this.publicSoundLibrary);
 
       // Upgrade any custom pads/presets pointing at the promoted private sample
-      // (Require truthy entry.sampleId so tweaked built-in entries with sampleId === null never overwrite empty/built-in pads)
       if (entry.sampleId) {
         await this._upgradeLocalSampleReferencesToPublic([entry.sampleId], audioHash, published, {
           persistKit: true,
@@ -1525,7 +1505,7 @@ class QuickDrumApp {
         let audioHash = null;
 
         if (!pub) {
-          const arrayBuffer = await this._resolveSampleWavBytes(oldLocalId, null);
+          const arrayBuffer = await this._resolveSampleWavBytes(oldLocalId);
           if (!arrayBuffer) continue;
           audioHash = await computeAudioHash(arrayBuffer);
 
@@ -1633,16 +1613,12 @@ class QuickDrumApp {
       onSelectLibrarySound: async (idx, entry) => {
         await this.engine.unlock();
         if (!entry) return;
-        const isPublic =
-          entry.visibility === 'public' ||
-          entry.sourceType === 'builtin' ||
-          entry.sourceType === 'public';
+        const isPublic = entry.visibility === 'public' || entry.sourceType === 'public';
 
         const baseOverrides = {
           name: (entry.shortLabel || entry.name || 'SOUND').slice(0, 14).toUpperCase(),
           sourceType: entry.sourceType,
           visibility: isPublic ? 'public' : 'private',
-          builtinId: entry.sourceType === 'builtin' ? entry.builtinId : null,
           sampleId:
             entry.sourceType === 'custom' || entry.sourceType === 'public'
               ? entry.sampleId || entry.id
@@ -1677,12 +1653,11 @@ class QuickDrumApp {
           id: `snd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           name: displayName,
           shortLabel: displayName.slice(0, 14).toUpperCase(),
-          category: normalizeSoundCategory(category, displayName, pad.builtinId),
-          sourceType: pad.sourceType === 'builtin' ? 'builtin' : 'custom',
+          category: normalizeSoundCategory(category, displayName),
+          sourceType: 'custom',
           visibility: 'private',
           origin: 'local',
-          builtinId: pad.sourceType === 'builtin' ? pad.builtinId : null,
-          sampleId: pad.sourceType !== 'builtin' ? pad.sampleId : null,
+          sampleId: pad.sampleId || null,
           file: null,
           color: pad.color || 'amber',
           choke: pad.choke || '',
@@ -1702,7 +1677,6 @@ class QuickDrumApp {
             reverb: pad.reverb,
             echo: pad.echo,
             reverse: pad.reverse,
-            gate: pad.gate,
           },
         };
         this.localSoundLibrary = [...this.localSoundLibrary, entry];
@@ -1736,15 +1710,6 @@ class QuickDrumApp {
         this.localSoundLibrary = this.localSoundLibrary.filter((item) => item.id !== entry.id);
         await saveMeta('soundLibrary', this.localSoundLibrary);
         this._gcOrphanedSamples().catch(() => {});
-      },
-      onRestoreSoundLibrary: () => {
-        const defaults = createDefaultSoundLibrary();
-        const existingIds = new Set(this.localSoundLibrary.map((s) => s.id));
-        const toAdd = defaults.filter((d) => !existingIds.has(d.id));
-        this.localSoundLibrary = [...toAdd, ...this.localSoundLibrary];
-        this.hiddenPublicIds.clear();
-        saveMeta('soundLibrary', this.localSoundLibrary);
-        saveMeta('hiddenPublicIds', []);
       },
       onClearPad: (idx) => {
         this.pads[idx] = createDefaultPad(idx);
@@ -1821,7 +1786,6 @@ class QuickDrumApp {
             sourceType: 'custom',
             visibility: 'private',
             origin: 'local',
-            builtinId: null,
             sampleId,
             file: null,
             color: 'amber',
@@ -2088,14 +2052,15 @@ class QuickDrumApp {
       this.hiddenPublicPresetIds = new Set(hiddenPresetIds);
     }
 
-    const deletedBuiltinIds = await loadMeta('deletedBuiltinPresetIds');
-    if (Array.isArray(deletedBuiltinIds)) {
-      this.deletedBuiltinPresetIds = new Set(deletedBuiltinIds.filter((id) => id !== 'init'));
-    }
-
     const savedLibrary = await loadMeta('soundLibrary');
     if (Array.isArray(savedLibrary)) {
-      this.localSoundLibrary = savedLibrary;
+      const cleanedLibrary = savedLibrary.filter(
+        (item) => item && item.sourceType !== 'builtin' && item.origin !== 'builtin'
+      );
+      this.localSoundLibrary = cleanedLibrary;
+      if (cleanedLibrary.length !== savedLibrary.length) {
+        await saveMeta('soundLibrary', cleanedLibrary);
+      }
     }
 
     const cachedPublic = await loadMeta('cachedPublicSounds');
@@ -2119,8 +2084,10 @@ class QuickDrumApp {
     const savedPresetId = await loadMeta('activePresetId');
     const workingKit = await loadMeta('workingKit');
     const savedDirty = await loadMeta('workingKitDirty');
+    let migratedLegacyKit = false;
 
     if (workingKit && Array.isArray(workingKit.pads) && workingKit.pads.length === 9) {
+      migratedLegacyKit = workingKit.pads.some((p) => p && p.sourceType === 'builtin');
       this.pads = clonePads(workingKit.pads);
       if (savedPresetId) this.activePresetId = savedPresetId;
       if (workingKit.bpm) this.looper.setBpm(workingKit.bpm);
@@ -2128,16 +2095,21 @@ class QuickDrumApp {
       this._renderPads();
     }
 
-    if (this.deletedBuiltinPresetIds.has(this.activePresetId)) {
-      const initPreset = this.builtinPresets.find((p) => p.id === 'init');
+    if (
+      this.activePresetId === 'basic-drums' &&
+      !this.userPresets.some((p) => p.id === 'basic-drums') &&
+      !this.publicPresets.some((p) => p.id === 'basic-drums')
+    ) {
       this.activePresetId = 'init';
-      if (!workingKit && initPreset) {
-        this.pads = clonePads(initPreset.pads);
-        this._renderPads();
-      }
+      migratedLegacyKit = true;
     }
 
-    this._setPresetDirty(Boolean(savedDirty));
+    const allEmpty = this.pads.every((p) => p.sourceType === 'empty');
+    const isDirty = this.activePresetId === 'init' && allEmpty ? false : Boolean(savedDirty);
+    this._setPresetDirty(isDirty);
+    if (migratedLegacyKit) {
+      this._persistWorkingKit(isDirty, { immediate: true });
+    }
     this._renderPresetMenu();
     if (this.editor.isOpen) {
       this.editor.refresh();
@@ -2345,61 +2317,17 @@ class QuickDrumApp {
   _getAllPresets() {
     const seen = new Set();
     const all = [];
-    const userById = new Map(this.userPresets.filter(Boolean).map((u) => [u.id, u]));
-    const publicById = new Map(
-      this.publicPresets
-        .filter((p) => p && !this.hiddenPublicPresetIds.has(p.id))
-        .map((p) => [p.id, p])
-    );
 
     for (const b of this.builtinPresets) {
       if (!b || seen.has(b.id)) continue;
       seen.add(b.id);
-
       // Init is the sole permanently blank, non-deletable, non-overwritable preset
-      if (b.id === 'init') {
-        all.push({
-          ...b,
-          category: normalizePresetCategory(b.category),
-          visibility: 'public',
-          origin: 'builtin',
-          builtin: true,
-        });
-        continue;
-      }
-
-      if (userById.has(b.id)) {
-        const u = userById.get(b.id);
-        all.push({
-          ...u,
-          category: normalizePresetCategory(u.category),
-          visibility: 'private',
-          origin: 'local',
-          builtin: false,
-        });
-        continue;
-      }
-
-      if (publicById.has(b.id)) {
-        const p = publicById.get(b.id);
-        all.push({
-          ...p,
-          category: normalizePresetCategory(p.category),
-          visibility: 'public',
-          origin: 'github',
-          builtin: false,
-        });
-        continue;
-      }
-
-      if (this.deletedBuiltinPresetIds.has(b.id)) continue;
-
       all.push({
         ...b,
         category: normalizePresetCategory(b.category),
         visibility: 'public',
         origin: 'builtin',
-        builtin: false,
+        builtin: true,
       });
     }
 
@@ -2511,9 +2439,9 @@ class QuickDrumApp {
         const isInit = preset.id === 'init';
         const isActive = preset.id === this.activePresetId;
         const isPublic =
+          isInit ||
           preset.visibility === 'public' ||
-          preset.origin === 'github' ||
-          preset.origin === 'builtin';
+          preset.origin === 'github';
         const isPublishing = this._publishingPresetId === preset.id;
 
         const row = document.createElement('div');
@@ -2599,20 +2527,11 @@ class QuickDrumApp {
       this.userPresets = this.userPresets.filter((p) => p.id !== preset.id);
     }
 
-    // Permanently remove deleted built-in starter presets (e.g. Basic Drums) so they never reappear
-    if (this.builtinPresets.some((b) => b.id === preset.id)) {
-      this.deletedBuiltinPresetIds.add(preset.id);
-      await saveMeta('deletedBuiltinPresetIds', Array.from(this.deletedBuiltinPresetIds));
-    }
-
     this._showStatus('REMOVED');
 
     if (this.activePresetId === preset.id) {
-      const initPreset = this.builtinPresets.find((p) => p.id === 'init');
       this.activePresetId = 'init';
-      if (initPreset) {
-        this.pads = clonePads(initPreset.pads);
-      }
+      this.pads = createEmptyPads();
       this._setPresetDirty(false);
       this._renderPads();
       this._persistWorkingKit(false, { immediate: true });
@@ -2703,7 +2622,7 @@ class QuickDrumApp {
       return;
     }
 
-    // Updating a Private local preset (or saving edits to Basic Drums) in place
+    // Updating a Private local preset in place
     const updated = {
       ...active,
       id: active.id,
@@ -2747,13 +2666,7 @@ class QuickDrumApp {
     const existing = this.userPresets.find(
       (p) => p.name.toLowerCase() === rawName.toLowerCase()
     );
-    const matchesActiveBasicDrums =
-      rawName.toLowerCase() === 'basic drums' && !this.deletedBuiltinPresetIds.has('basic-drums');
-    const id = existing
-      ? existing.id
-      : matchesActiveBasicDrums
-        ? 'basic-drums'
-        : `user_${Date.now()}`;
+    const id = existing ? existing.id : `user_${Date.now()}`;
     const preset = {
       id,
       name: rawName.slice(0, 22),
@@ -2811,8 +2724,6 @@ class QuickDrumApp {
     const existingPub = this.publicPresets.find(
       (p) => p.name.toLowerCase() === rawName.toLowerCase()
     );
-    const matchesActiveBasicDrums =
-      rawName.toLowerCase() === 'basic drums' && !this.deletedBuiltinPresetIds.has('basic-drums');
 
     let publishedOk = false;
     this._presetBusy = true;
@@ -2822,7 +2733,7 @@ class QuickDrumApp {
       const publicPads = await this._preparePadsForPublicPreset(this.pads, cfg);
       const published = await publishPresetToGitHub({
         config: cfg,
-        id: existingPub ? existingPub.id : matchesActiveBasicDrums ? 'basic-drums' : null,
+        id: existingPub ? existingPub.id : null,
         name: rawName.slice(0, 22),
         category,
         bpm: this.looper.bpm,
@@ -2874,7 +2785,7 @@ class QuickDrumApp {
       const publicPads = await this._preparePadsForPublicPreset(preset.pads, cfg);
       const published = await publishPresetToGitHub({
         config: cfg,
-        id: preset.id === 'basic-drums' ? 'basic-drums' : null,
+        id: null,
         name: preset.name,
         category: normalizePresetCategory(preset.category),
         bpm: preset.bpm || 116,
@@ -3116,7 +3027,9 @@ class QuickDrumApp {
       bpmStartY = e.clientY;
       bpmStartVal = this.looper.bpm;
       bpmDragged = false;
-      this.bpmDisplay.setPointerCapture(bpmPointerId);
+      try {
+        this.bpmDisplay.setPointerCapture(bpmPointerId);
+      } catch (_) {}
       this.bpmDisplay.classList.add('is-dragging');
     });
 
@@ -3186,8 +3099,6 @@ class QuickDrumApp {
       if (key in KEY_TO_PAD) {
         const idx = KEY_TO_PAD[key];
         this._padElements[idx]?.classList.remove('is-pressed');
-        this.engine.releasePad(idx);
-        this.looper.releaseLiveHit(idx);
       }
     });
   }

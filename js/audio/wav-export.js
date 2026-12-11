@@ -4,9 +4,9 @@
  * Renders 2 full loop cycles and extracts Cycle 2 so cymbal/reverb tails wrap seamlessly!
  */
 
+import { createReverbImpulse } from './dsp-utils.js';
 import { createEchoBus, schedulePadVoice } from './engine.js';
 import { attachOfflineMasterFx, getMasterFxLatencySec } from './master-fx.js';
-import { createReverbImpulse } from './synth-drums.js';
 
 const LIMITER_LOOKAHEAD_SEC = 0.006;
 const MAX_WARMUP_CYCLES = 6;
@@ -181,7 +181,6 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = 
         startTime: baseTime + ev.time,
         velocity: ev.velocity,
         chokeRegistry,
-        holdDuration: ev.duration ?? null,
       });
     }
   }

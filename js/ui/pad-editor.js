@@ -14,6 +14,7 @@ import {
   SOUND_CATEGORIES,
 } from '../state/presets.js';
 import { ICONS } from './icons.js';
+import { describeArc, normToValue, updateKnobVisual, valueToNorm } from './knob-utils.js';
 
 const KNOB_SPECS = [
   // Row 1: Amplitude Envelope, Pitch & Mix
@@ -126,44 +127,6 @@ const KNOB_SPECS = [
 
 const WAVEFORM_KNOB_KEYS = new Set(['attack', 'hold', 'decay', 'tune']);
 
-function valueToNorm(spec, val) {
-  const clamped = Math.max(spec.min, Math.min(spec.max, val));
-  const lin = (clamped - spec.min) / (spec.max - spec.min);
-  if (spec.curve === 'exp') {
-    return Math.sqrt(Math.max(0, lin));
-  }
-  return lin;
-}
-
-function normToValue(spec, norm) {
-  const n = Math.max(0, Math.min(1, norm));
-  const curved = spec.curve === 'exp' ? n * n : n;
-  let val = spec.min + curved * (spec.max - spec.min);
-  if (spec.step) {
-    val = Math.round(val / spec.step) * spec.step;
-  }
-  // Gentle center snap on bipolar controls
-  if (spec.bipolar && Math.abs(val) < (spec.max - spec.min) * 0.025) {
-    val = 0;
-  }
-  return Math.max(spec.min, Math.min(spec.max, val));
-}
-
-// SVG arc path math for rotary encoders (-135° to +135°)
-function polarToCartesian(cx, cy, r, angleDeg) {
-  const rad = ((angleDeg - 90) * Math.PI) / 180;
-  return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
-}
-
-function describeArc(cx, cy, r, startAngle, endAngle) {
-  if (Math.abs(endAngle - startAngle) < 0.5) return '';
-  const start = polarToCartesian(cx, cy, r, startAngle);
-  const end = polarToCartesian(cx, cy, r, endAngle);
-  const sweep = endAngle > startAngle ? 1 : 0;
-  const largeArc = Math.abs(endAngle - startAngle) > 180 ? 1 : 0;
-  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} ${sweep} ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
-}
-
 export class PadEditor {
   constructor({
     backdropEl,
@@ -178,7 +141,6 @@ export class PadEditor {
     onAddPadToLibrary,
     onPublishLibrarySound,
     onRemoveLibrarySound,
-    onRestoreSoundLibrary,
     onClearPad,
   }) {
     this.backdropEl = backdropEl;
@@ -193,7 +155,6 @@ export class PadEditor {
     this.onAddPadToLibrary = onAddPadToLibrary;
     this.onPublishLibrarySound = onPublishLibrarySound;
     this.onRemoveLibrarySound = onRemoveLibrarySound;
-    this.onRestoreSoundLibrary = onRestoreSoundLibrary;
     this.onClearPad = onClearPad;
 
     this.padIndex = null;
@@ -294,7 +255,6 @@ export class PadEditor {
           <div class="editor-footer">
             <div class="editor-toggles">
               <button type="button" class="chip-toggle" id="editor-rev-btn">REV</button>
-              <button type="button" class="chip-toggle" id="editor-gate-btn">GATE</button>
               <div class="choke-group" role="group" aria-label="Choke Group">
                 <span class="choke-label">Choke Group</span>
                 <button type="button" class="choke-opt" data-choke="">—</button>
@@ -353,7 +313,6 @@ export class PadEditor {
 
     this.knobsGrid = this.backdropEl.querySelector('#editor-knobs-grid');
     this.revBtn = this.backdropEl.querySelector('#editor-rev-btn');
-    this.gateBtn = this.backdropEl.querySelector('#editor-gate-btn');
     this.chokeBtns = Array.from(this.backdropEl.querySelectorAll('.choke-opt'));
     this.swatchBtns = Array.from(this.backdropEl.querySelectorAll('.swatch-btn'));
 
@@ -419,7 +378,9 @@ export class PadEditor {
       pointerId = e.pointerId;
       startY = e.clientY;
       startNorm = valueToNorm(spec, pad[spec.key] ?? spec.defaultVal);
-      dial.setPointerCapture(pointerId);
+      try {
+        dial.setPointerCapture(pointerId);
+      } catch (_) {}
       dial.classList.add('is-dragging');
       cell.classList.add('is-dragging');
     });
@@ -505,7 +466,7 @@ export class PadEditor {
       if (open) {
         const pad = this.padIndex !== null ? this.getPad(this.padIndex) : null;
         if (pad && pad.sourceType !== 'empty') {
-          this.soundCatSelect.value = inferSoundCategory(pad.name, pad.builtinId);
+          this.soundCatSelect.value = inferSoundCategory(pad.name);
         }
         this._renderSoundMenu();
       }
@@ -551,12 +512,6 @@ export class PadEditor {
       this.onAuditionPad(this.padIndex);
     });
 
-    this.gateBtn.addEventListener('click', () => {
-      if (this.padIndex === null) return;
-      const pad = this.getPad(this.padIndex);
-      this._applyPadPatch({ gate: !pad.gate }, { redrawWave: false });
-    });
-
     for (const btn of this.chokeBtns) {
       btn.addEventListener('click', () => {
         if (this.padIndex === null) return;
@@ -600,7 +555,9 @@ export class PadEditor {
       }
 
       wavePointerId = e.pointerId;
-      this.waveStage.setPointerCapture(wavePointerId);
+      try {
+        this.waveStage.setPointerCapture(wavePointerId);
+      } catch (_) {}
     });
 
     this.waveStage.addEventListener('pointermove', (e) => {
@@ -672,9 +629,6 @@ export class PadEditor {
 
   _isEntryMatchingPad(entry, pad) {
     if (!pad || pad.sourceType === 'empty') return false;
-    if (entry.sourceType === 'builtin' && pad.sourceType === 'builtin') {
-      return entry.builtinId === pad.builtinId;
-    }
     if (
       (entry.sourceType === 'custom' || entry.sourceType === 'public') &&
       (pad.sourceType === 'custom' || pad.sourceType === 'public')
@@ -689,7 +643,7 @@ export class PadEditor {
     const pad = this.getPad(this.padIndex);
     const library = this.getSoundLibrary().map((entry) => ({
       ...entry,
-      category: normalizeSoundCategory(entry.category, entry.name, entry.builtinId),
+      category: normalizeSoundCategory(entry.category, entry.name),
     }));
 
     // Category filter pills (All + categories that contain sounds)
@@ -718,15 +672,10 @@ export class PadEditor {
     this.soundList.innerHTML = '';
 
     if (library.length === 0) {
-      const restoreBtn = document.createElement('button');
-      restoreBtn.type = 'button';
-      restoreBtn.className = 'sound-restore-btn';
-      restoreBtn.textContent = 'Restore Defaults';
-      restoreBtn.addEventListener('click', () => {
-        this.onRestoreSoundLibrary();
-        this._renderSoundMenu();
-      });
-      this.soundList.appendChild(restoreBtn);
+      const emptyMsg = document.createElement('div');
+      emptyMsg.className = 'sound-empty-msg';
+      emptyMsg.textContent = 'No sounds yet — load a sample or craft one in Synth';
+      this.soundList.appendChild(emptyMsg);
     } else {
       const groups =
         this._selectedSoundCategory === 'All'
@@ -755,10 +704,7 @@ export class PadEditor {
 
         for (const entry of group.items) {
           const isActive = this._isEntryMatchingPad(entry, pad);
-          const isPublic =
-            entry.visibility === 'public' ||
-            entry.sourceType === 'builtin' ||
-            entry.sourceType === 'public';
+          const isPublic = entry.visibility === 'public' || entry.sourceType === 'public';
           const isPublishing = this._publishingId === entry.id;
 
           const row = document.createElement('div');
@@ -852,21 +798,6 @@ export class PadEditor {
     this.clearPadBtn.disabled = !padHasSound;
   }
 
-  _updateKnobVisual(ref, val) {
-    const norm = valueToNorm(ref.spec, val);
-    const angle = -135 + norm * 270;
-
-    ref.pointer.style.transform = `rotate(${angle.toFixed(1)}deg)`;
-    ref.readout.textContent = ref.spec.format(val);
-    ref.dial.setAttribute('aria-valuenow', String(Number(val.toFixed(3))));
-
-    if (ref.spec.bipolar) {
-      ref.arcVal.setAttribute('d', describeArc(27, 27, 23, 0, angle));
-    } else {
-      ref.arcVal.setAttribute('d', describeArc(27, 27, 23, -135, angle));
-    }
-  }
-
   _updateWaveMeta(pad, buf) {
     if (buf && pad) {
       const rate = Math.pow(2, (pad.tune || 0) / 12);
@@ -885,7 +816,7 @@ export class PadEditor {
       const ref = this._knobRefs.get(knobKey);
       if (ref) {
         const val = patch[knobKey] ?? ref.spec.defaultVal;
-        this._updateKnobVisual(ref, val);
+        updateKnobVisual(ref, val);
       }
       if (knobKey === 'tune') {
         const pad = this.getPad(this.padIndex);
@@ -945,7 +876,7 @@ export class PadEditor {
       this.visTagEl.className = 'vis-tag is-hidden';
       this.visTagEl.textContent = '';
     } else {
-      const isPub = pad.visibility === 'public' || pad.sourceType === 'builtin' || pad.sourceType === 'public';
+      const isPub = pad.visibility === 'public' || pad.sourceType === 'public';
       this.visTagEl.className = `vis-tag ${isPub ? 'is-public' : 'is-private'}`;
       this.visTagEl.textContent = isPub ? 'PUBLIC' : 'PRIVATE';
     }
@@ -964,12 +895,11 @@ export class PadEditor {
     // Update rotary knobs
     for (const [key, ref] of this._knobRefs.entries()) {
       const val = pad[key] ?? ref.spec.defaultVal;
-      this._updateKnobVisual(ref, val);
+      updateKnobVisual(ref, val);
     }
 
     // Utility toggles
     this.revBtn.classList.toggle('is-active', Boolean(pad.reverse));
-    this.gateBtn.classList.toggle('is-active', Boolean(pad.gate));
 
     for (const btn of this.chokeBtns) {
       btn.classList.toggle('is-active', (pad.choke || '') === btn.dataset.choke);
