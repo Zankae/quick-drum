@@ -98,6 +98,17 @@
       "color": "amber",
       "choke": "",
       "publishedAt": 1797108481877
+    },
+    {
+      "id": "pub_1797108568058_gbd2",
+      "name": "FOOTSTEP 5",
+      "shortLabel": "FOOTSTEP 5",
+      "category": "Perc",
+      "file": "sounds/pub_1797108568058_gbd2-footstep-5.wav",
+      "sha256": "3038b279be928b59370d5e46bafb67804c222bac274ba01129cd3aeb64b38edb",
+      "color": "amber",
+      "choke": "",
+      "publishedAt": 1797108569606
     }
   ]
 }
