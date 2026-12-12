@@ -76,6 +76,7 @@ import {
 import { SoundSaveModal } from './ui/sound-save-modal.js';
 import { SyncModal } from './ui/sync-modal.js';
 import { TimelineRenderer } from './ui/timeline.js';
+import { initTouchLoupeGuard } from './ui/touch-guard.js';
 
 const THEME_STORAGE_KEY = 'quick-drum-theme';
 const FX_HOLD_BYPASS_MS = 450;
@@ -3595,26 +3596,9 @@ class QuickDrumApp {
   // =========================================================================
 
   _bindGlobalEvents() {
-    // Prevent iPadOS / iOS Safari double-tap-and-hold magnifier loupe, text selection & pinch zoom
-    this.padStageEl.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-      },
-      { passive: false }
-    );
-    this.padStageEl.addEventListener('dblclick', (e) => e.preventDefault());
-
-    document.addEventListener('selectstart', (e) => {
-      const tag = e.target?.tagName;
-      if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
-        e.preventDefault();
-      }
-    });
-
-    const blockSafariGesture = (e) => e.preventDefault();
-    document.addEventListener('gesturestart', blockSafariGesture, { passive: false });
-    document.addEventListener('gesturechange', blockSafariGesture, { passive: false });
+    // Unified iPadOS/iOS touch-loupe, text-selection, and gesture guard across all pages
+    // (leaves Android Chrome on native clicks & scrolling while still guarding #pad-stage)
+    initTouchLoupeGuard({ padStageEl: this.padStageEl });
 
     // Flush any debounced working-kit or Master FX saves before backgrounding/unload
     window.addEventListener('pagehide', () => {
