@@ -370,6 +370,7 @@ class QuickDrumApp {
   _buildPadGrid() {
     this.padGridEl.innerHTML = '';
     this._padElements = [];
+    this._padBounds = new Array(9).fill(null);
 
     for (let i = 0; i < 9; i++) {
       const displayNum = String(PAD_DISPLAY_NUMBERS[i]).padStart(2, '0');
@@ -403,6 +404,27 @@ class QuickDrumApp {
       this.padGridEl.appendChild(padEl);
       this._padElements.push(padEl);
     }
+
+    const invalidateBounds = () => {
+      this._padBounds.fill(null);
+    };
+    window.addEventListener('resize', invalidateBounds, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      this._padBoundsObserver = new ResizeObserver(invalidateBounds);
+      this._padBoundsObserver.observe(this.padGridEl);
+    }
+  }
+
+  _getPadVerticalBounds(index, padEl) {
+    let cached = this._padBounds?.[index];
+    if (!cached) {
+      const rect = padEl.getBoundingClientRect();
+      if (rect.height > 1) {
+        cached = { top: rect.top, height: rect.height };
+        if (this._padBounds) this._padBounds[index] = cached;
+      }
+    }
+    return cached;
   }
 
   _bindPadGestures(padEl, index) {
@@ -413,10 +435,14 @@ class QuickDrumApp {
 
     const cancelHold = () => {
       if (!holdState) return;
+      if (holdState.delayTid) window.clearTimeout(holdState.delayTid);
       if (holdState.rafId) window.cancelAnimationFrame(holdState.rafId);
+      const wasVisual = holdState.visualActive;
       holdState = null;
-      padEl.classList.remove('is-holding', 'is-drag-ready');
-      ringProgress.style.strokeDashoffset = String(HOLD_CIRCUMFERENCE);
+      if (wasVisual) {
+        padEl.classList.remove('is-holding', 'is-drag-ready');
+        ringProgress.style.strokeDashoffset = String(HOLD_CIRCUMFERENCE);
+      }
     };
 
     const startHoldTracking = (pointerId, startX, startY) => {
@@ -439,9 +465,11 @@ class QuickDrumApp {
         curX: startX,
         curY: startY,
         dragUnlocked: false,
+        visualActive: false,
         unlockX: startX,
         unlockY: startY,
         startTime,
+        delayTid: null,
         rafId: null,
       };
 
@@ -449,11 +477,12 @@ class QuickDrumApp {
         if (!holdState || holdState.pointerId !== pointerId) return;
         const elapsed = now - startTime;
 
-        if (elapsed >= timings.delayMs) {
+        if (!holdState.visualActive) {
+          holdState.visualActive = true;
           padEl.classList.add('is-holding');
-          const progress = Math.min(1, elapsed / timings.editMs);
-          ringProgress.style.strokeDashoffset = String(HOLD_CIRCUMFERENCE * (1 - progress));
         }
+        const progress = Math.min(1, elapsed / timings.editMs);
+        ringProgress.style.strokeDashoffset = String(HOLD_CIRCUMFERENCE * (1 - progress));
 
         // Second half of hold: unlock drag-to-move / drag-to-trash with tactile buzz
         if (!holdState.dragUnlocked && elapsed >= timings.dragUnlockMs) {
@@ -475,7 +504,12 @@ class QuickDrumApp {
         holdState.rafId = window.requestAnimationFrame(tick);
       };
 
-      holdState.rafId = window.requestAnimationFrame(tick);
+      // Defer rAF & SVG ring work until the hold delay passes so rapid drumming has zero overhead
+      holdState.delayTid = window.setTimeout(() => {
+        if (!holdState || holdState.pointerId !== pointerId) return;
+        holdState.delayTid = null;
+        holdState.rafId = window.requestAnimationFrame(tick);
+      }, timings.delayMs);
     };
 
     padEl.addEventListener('pointerdown', (e) => {
@@ -491,12 +525,14 @@ class QuickDrumApp {
       this._closePresetPopover();
       this.engine.unlock();
 
-      // Expressive Y-axis velocity or full 100% punch (configurable in Settings)
+      // Expressive Y-axis velocity or full 100% punch (using cached bounds to avoid reflow)
       let velocity = 1;
       if (this.appSettings?.velocityMode !== 'fixed') {
-        const rect = padEl.getBoundingClientRect();
-        const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
-        velocity = 0.84 + relY * 0.2;
+        const bounds = this._getPadVerticalBounds(index, padEl);
+        if (bounds) {
+          const relY = Math.max(0, Math.min(1, (e.clientY - bounds.top) / bounds.height));
+          velocity = 0.84 + relY * 0.2;
+        }
       }
 
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1043,8 +1079,11 @@ class QuickDrumApp {
 
     this.engine.triggerPad(pad, buf, null, velocity);
     this._flashPad(index, 0);
-    this.looper.recordLiveHit(index, velocity);
-    this.timeline.draw();
+    const st = this.looper.state;
+    if (st === 'armed' || st === 'recording' || st === 'closing' || st === 'overdub') {
+      this.looper.recordLiveHit(index, velocity);
+      this.timeline.draw();
+    }
   }
 
   _triggerPadAudio(padIndex, audioTime, velocity = 1, fromLooper = false, overrides = null) {
@@ -3546,6 +3585,12 @@ class QuickDrumApp {
   }
 
   _closePresetPopover() {
+    if (
+      !this.presetPopover.classList.contains('is-open') &&
+      !this._pendingPublicPresetDelete
+    ) {
+      return;
+    }
     this._clearPendingPresetDelete();
     this.presetPopover.classList.remove('is-open');
     this.presetTrigger.setAttribute('aria-expanded', 'false');

@@ -52,18 +52,6 @@ textarea {
   -webkit-touch-callout: default;
 }
 
-/* Subtle anodized / matte chassis grain texture */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 9999;
-  opacity: var(--grain-opacity);
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 180px 180px;
-}
-
 button,
 input,
 select {
@@ -132,6 +120,8 @@ input:focus-visible {
   background: var(--bg-surface);
   position: relative;
   z-index: 30;
+  isolation: isolate;
+  transform: translate3d(0, 0, 0);
 }
 
 .brand {
@@ -711,6 +701,8 @@ input:focus-visible {
 .pad-grid {
   position: relative;
   z-index: 2;
+  isolation: isolate;
+  contain: layout style;
   width: min(100cqw, 100cqh, 660px);
   height: min(100cqw, 100cqh, 660px);
   display: grid;
@@ -741,6 +733,8 @@ input:focus-visible {
 /* Individual MPC Hardware Pad */
 .pad {
   position: relative;
+  contain: layout style;
+  isolation: isolate;
   width: 100%;
   height: 100%;
   aspect-ratio: 1 / 1;
@@ -755,10 +749,13 @@ input:focus-visible {
   touch-action: none;
   cursor: pointer;
   overflow: hidden;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform;
   transition:
     transform 65ms var(--ease-snappy),
-    box-shadow 90ms var(--ease-snappy),
-    background 140ms ease,
+    background-color 90ms ease,
     border-color 140ms ease;
   --pad-led: var(--accent);
 }
@@ -777,7 +774,7 @@ input:focus-visible {
 
 /* Physical Depress State */
 .pad.is-pressed {
-  transform: translateY(2px) scale(0.982);
+  transform: translate3d(0, 2px, 0) scale(0.982);
   box-shadow: var(--pad-pressed-shadow);
 }
 
@@ -787,7 +784,7 @@ input:focus-visible {
 
 /* Halfway through hold (450ms–900ms): Drag-to-Move / Trash unlocked */
 .pad.is-drag-ready {
-  transform: translateY(-2px) scale(1.022);
+  transform: translate3d(0, -2px, 0) scale(1.022);
   border-color: color-mix(in srgb, var(--pad-led) 70%, var(--hairline-strong));
   box-shadow:
     0 10px 24px rgba(0, 0, 0, 0.38),
@@ -952,6 +949,8 @@ input:focus-visible {
   pointer-events: none;
   opacity: 0;
   box-shadow: inset 0 0 0 1.5px var(--pad-led), inset 0 0 26px color-mix(in srgb, var(--pad-led) 22%, transparent);
+  transform: translate3d(0, 0, 0);
+  will-change: opacity;
   transition: opacity 210ms ease-out;
 }
 
@@ -999,13 +998,11 @@ input:focus-visible {
   width: clamp(11px, 2.2cqmin, 14px);
   height: clamp(11px, 2.2cqmin, 14px);
   color: var(--signal-public);
-  opacity: 0.88;
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--signal-public) 30%, transparent));
+  opacity: 0.9;
   pointer-events: none;
 }
 
 [data-theme="light"] .pad-public-cloud {
-  filter: none;
   opacity: 0.92;
 }
 
@@ -1046,7 +1043,9 @@ input:focus-visible {
   border-radius: 50%;
   background: var(--bg-well);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
-  transition: background-color 120ms ease, box-shadow 120ms ease, transform 80ms ease;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+  transition: background-color 90ms ease, transform 80ms ease;
 }
 
 .pad.is-loaded .pad-led {
@@ -1057,7 +1056,7 @@ input:focus-visible {
 .pad.is-hit .pad-led {
   background: var(--pad-led);
   box-shadow: 0 0 12px var(--pad-led), 0 0 4px #fff;
-  transform: scale(1.22);
+  transform: translate3d(0, 0, 0) scale(1.22);
 }
 
 .pad-bottom {
@@ -1133,6 +1132,8 @@ input:focus-visible {
   border-top: 1px solid var(--hairline);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   z-index: 20;
+  isolation: isolate;
+  transform: translate3d(0, 0, 0);
   transition: transform 200ms var(--ease-spring), box-shadow 180ms ease;
   will-change: transform;
 }
@@ -8051,4 +8052,91 @@ input:focus-visible {
     max-width: none;
   }
 }
+
+/* ==========================================================================
+   GPU Compositor Stability — Release Hidden Blur Backdrops & Closed Overlays
+   ========================================================================== */
+
+.editor-backdrop,
+.save-backdrop,
+.picker-backdrop,
+.sync-backdrop,
+.settings-backdrop {
+  visibility: hidden;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    opacity 190ms var(--ease-snappy),
+    visibility 0s linear 190ms;
+}
+
+.editor-backdrop.is-open,
+.save-backdrop.is-open,
+.picker-backdrop.is-open,
+.sync-backdrop.is-open {
+  visibility: visible;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  transition:
+    opacity 190ms var(--ease-snappy),
+    visibility 0s linear 0s;
+}
+
+.settings-backdrop.is-open {
+  visibility: visible;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition:
+    opacity 180ms ease,
+    visibility 0s linear 0s;
+}
+
+.preset-popover,
+.sound-popover {
+  visibility: hidden;
+  transition:
+    opacity 160ms var(--ease-snappy),
+    transform 180ms var(--ease-spring),
+    visibility 0s linear 180ms;
+}
+
+.preset-popover.is-open,
+.sound-popover.is-open {
+  visibility: visible;
+  transition:
+    opacity 160ms var(--ease-snappy),
+    transform 180ms var(--ease-spring),
+    visibility 0s linear 0s;
+}
+
+.trash-overlay {
+  visibility: hidden;
+  transition:
+    opacity 180ms var(--ease-snappy),
+    visibility 0s linear 180ms;
+}
+
+.stage.is-trash-zone .trash-overlay {
+  visibility: visible;
+  transition:
+    opacity 180ms var(--ease-snappy),
+    visibility 0s linear 0s;
+}
+
+.status-pill {
+  visibility: hidden;
+  transition:
+    opacity 180ms ease,
+    transform 200ms var(--ease-spring),
+    visibility 0s linear 200ms;
+}
+
+.status-pill.is-visible {
+  visibility: visible;
+  transition:
+    opacity 180ms ease,
+    transform 200ms var(--ease-spring),
+    visibility 0s linear 0s;
+}
+
 

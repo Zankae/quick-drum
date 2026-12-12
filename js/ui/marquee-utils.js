@@ -364,7 +364,21 @@ function enqueueRestartRoot(root) {
   scheduleFlush();
 }
 
+function mightAffectVisibility(el, oldClassValue) {
+  const cl = el.classList;
+  if (
+    cl.contains('is-open') ||
+    cl.contains('is-visible') ||
+    cl.contains('is-active') ||
+    cl.contains('is-editing')
+  ) {
+    return true;
+  }
+  return Boolean(oldClassValue && oldClassValue.includes('is-editing'));
+}
+
 function shouldRestartFromClassChange(el, oldClassValue) {
+  if (!mightAffectVisibility(el, oldClassValue)) return false;
   const prevTokens = new Set((oldClassValue || '').split(/\s+/).filter(Boolean));
   for (const cls of VISIBILITY_CLASSES) {
     const hasNow = el.classList.contains(cls);
