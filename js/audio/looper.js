@@ -124,7 +124,6 @@ export class Looper {
       const curPos = this._getPositionAt(now);
       this.sectionLoop = normalized;
       this._setPlaybackAnchor(now, curPos);
-      this._metroLastLoopBeatAbs = -1;
       this._tickScheduler();
     } else {
       this.sectionLoop = normalized;
@@ -150,6 +149,7 @@ export class Looper {
    */
   loadSequencerEvents({ events, loopDuration, preservePhase = true }) {
     const prevDur = this.loopDuration;
+    const prevLastScheduled = this._lastScheduledAbs;
     const now = this.engine.ctx ? this.engine.currentTime : 0;
     const isActivePlay = this.state === 'playing' || this.state === 'overdub';
 
@@ -167,7 +167,7 @@ export class Looper {
     if (this.events.length === 0) {
       if (isActivePlay) {
         // Keep transport clock rolling silently if user clears while auditioning in sequencer
-        if (preservePhase && this.loopDuration > 0) {
+        if (preservePhase && this.loopDuration > 0 && Math.abs(prevDur - this.loopDuration) > 1e-4) {
           const nextPos = prevPos % this.loopDuration;
           this._setPlaybackAnchor(now, nextPos);
         }
@@ -180,11 +180,16 @@ export class Looper {
 
     if (isActivePlay && this.loopDuration > 0) {
       if (preservePhase) {
-        const nextPos = prevDur > 0 ? prevPos % this.loopDuration : 0;
-        this._setPlaybackAnchor(now, nextPos);
+        if (Math.abs(prevDur - this.loopDuration) > 1e-4) {
+          const nextPos = prevDur > 0 ? prevPos % this.loopDuration : 0;
+          this._setPlaybackAnchor(now, nextPos);
+        }
+      } else {
+        this._setPlaybackAnchor(now, 0);
       }
-      this._lastScheduledAbs = Math.max(this._playAnchorTime - 0.0005, now - 0.0005);
-      this._metroLastLoopBeatAbs = -1;
+      // Never rewind _lastScheduledAbs behind already-scheduled AudioContext lookahead voices
+      // (otherwise rapid live slider tweaks stack duplicate overlapping voices and spike volume!)
+      this._lastScheduledAbs = Math.max(prevLastScheduled, this._playAnchorTime - 0.0005, now - 0.0005);
       this._ensureTimer();
       this._tickScheduler();
     } else if (this.state === 'idle' && this.loopDuration > 0) {
@@ -294,8 +299,7 @@ export class Looper {
 
       if (this.state === 'playing' || this.state === 'overdub') {
         this._setPlaybackAnchor(now, phase * this.loopDuration);
-        this._lastScheduledAbs = now;
-        this._metroLastLoopBeatAbs = -1;
+        this._lastScheduledAbs = Math.max(this._lastScheduledAbs, now);
       }
     }
 

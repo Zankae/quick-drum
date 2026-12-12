@@ -4475,6 +4475,14 @@ input:focus-visible {
   background: var(--bg-chassis);
 }
 
+.seq-view,
+.seq-view * {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+}
+
 .seq-shell {
   --seq-head-w: 146px;
   --seq-gap: 4px;
@@ -4774,19 +4782,22 @@ input:focus-visible {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
-/* MPC Swing Drag / Tap Pill */
+/* MPC Swing Drag / Tap Pill (0%..100% smooth amber gradient) */
 .seq-swing-pill {
+  --swing-pct: 0%;
+  --swing-bg-mix: 0%;
+  --swing-border-mix: 0%;
   height: 32px;
   padding: 0 9px;
   border-radius: 9px;
-  background: var(--bg-well);
-  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--accent) var(--swing-bg-mix), var(--bg-well));
+  border: 1px solid color-mix(in srgb, var(--accent) var(--swing-border-mix), var(--hairline));
   display: inline-flex;
   align-items: center;
   gap: 5px;
   cursor: ns-resize;
   touch-action: none;
-  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+  transition: border-color 90ms ease, background-color 90ms ease, box-shadow 90ms ease;
 }
 
 .seq-swing-lbl {
@@ -4802,23 +4813,14 @@ input:focus-visible {
   font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: var(--ink-secondary);
-  min-width: 28px;
+  color: color-mix(in srgb, var(--accent) var(--swing-pct), var(--ink-secondary));
+  min-width: 34px;
   text-align: right;
-}
-
-.seq-swing-pill.is-active {
-  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg-well));
-}
-
-.seq-swing-pill.is-active .seq-swing-val {
-  color: var(--accent);
+  transition: color 90ms ease;
 }
 
 .seq-swing-pill.is-dragging {
-  border-color: var(--accent);
-  box-shadow: 0 0 10px var(--accent-soft);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) calc(var(--swing-pct) * 0.22), transparent);
 }
 
 /* Utility Buttons (HUM / Undo / Clear / ALL) */

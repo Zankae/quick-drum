@@ -48,7 +48,17 @@ const PARAM_MODES = [
 const MAX_UNDO_HISTORY = 25;
 const TRACK_HOLD_EDIT_MS = 460;
 const PAGE_HOLD_LOOP_MS = 420;
-const SWING_TAP_PRESETS = [50, 56, 62, 67];
+const SWING_TAP_PRESETS_PCT = [0, 25, 50, 75, 100];
+
+function swingToDisplayPct(internalSwing) {
+  const clamped = Math.max(50, Math.min(75, Number(internalSwing) || 50));
+  return Math.round(((clamped - 50) / 25) * 100);
+}
+
+function displayPctToSwing(displayPct) {
+  const clamped = Math.max(0, Math.min(100, Math.round(Number(displayPct) || 0)));
+  return Math.round((50 + (clamped / 100) * 25) * 100) / 100;
+}
 
 function getColorCssVar(colorId) {
   const found = PAD_COLORS.find((c) => c.id === colorId);
@@ -327,7 +337,7 @@ export class SequencerView {
 
             <button type="button" class="seq-swing-pill" id="seq-swing-pill" aria-label="MPC Swing amount">
               <span class="seq-swing-lbl">SWG</span>
-              <span class="seq-swing-val" id="seq-swing-val">50%</span>
+              <span class="seq-swing-val" id="seq-swing-val">0%</span>
             </button>
 
             <button type="button" class="seq-util-btn" id="seq-hum-btn" title="Humanize groove (subtle velocity & timing feel)">HUM</button>
@@ -427,6 +437,107 @@ export class SequencerView {
   }
 
   _bindEvents() {
+    // Prevent iPadOS / iOS Safari double-tap-and-hold magnifier loupe ("förstoringsglas"),
+    // text selection, and double-tap zoom across the entire sequencer page while preserving
+    // responsive button taps and native scroll only when track list / page tabs actually overflow.
+    let lastTouchStartAt = 0;
+    let tapBtn = null;
+    let tapTouchId = null;
+    let tapStartX = 0;
+    let tapStartY = 0;
+    let tapMoved = false;
+
+    this.containerEl.addEventListener(
+      'touchstart',
+      (e) => {
+        const now = performance.now();
+        const isRapidRepeat = now - lastTouchStartAt < 480;
+        lastTouchStartAt = now;
+
+        const target = e.target;
+        const canScrollTracks =
+          Boolean(target?.closest?.('.seq-track-head')) &&
+          this.tracksEl &&
+          this.tracksEl.scrollHeight > this.tracksEl.clientHeight + 2;
+        const canScrollTabs =
+          Boolean(target?.closest?.('.seq-page-tabs')) &&
+          this.pageTabsEl &&
+          this.pageTabsEl.scrollWidth > this.pageTabsEl.clientWidth + 2;
+
+        // Allow native single-finger scrolling only inside overflowing scroll areas on first touch
+        if ((canScrollTracks || canScrollTabs) && e.touches.length === 1 && !isRapidRepeat) {
+          tapBtn = null;
+          tapTouchId = null;
+          return;
+        }
+
+        e.preventDefault();
+
+        // Since preventDefault() on touchstart suppresses synthetic click events on iOS/Android,
+        // dispatch a clean single click on touchend for click-driven buttons.
+        if (e.changedTouches.length === 1) {
+          const btn = target?.closest?.('button');
+          if (
+            btn &&
+            !btn.disabled &&
+            !btn.classList.contains('seq-step') &&
+            btn !== this.swingPill
+          ) {
+            const t = e.changedTouches[0];
+            tapBtn = btn;
+            tapTouchId = t.identifier;
+            tapStartX = t.clientX;
+            tapStartY = t.clientY;
+            tapMoved = false;
+          } else {
+            tapBtn = null;
+            tapTouchId = null;
+          }
+        }
+      },
+      { passive: false }
+    );
+
+    this.containerEl.addEventListener(
+      'touchmove',
+      (e) => {
+        if (tapTouchId === null) return;
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const t = e.changedTouches[i];
+          if (t.identifier === tapTouchId) {
+            const dx = t.clientX - tapStartX;
+            const dy = t.clientY - tapStartY;
+            if (dx * dx + dy * dy > 144) {
+              tapMoved = true;
+            }
+            break;
+          }
+        }
+      },
+      { passive: true }
+    );
+
+    const endTouchTap = (e, cancelled = false) => {
+      if (tapTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === tapTouchId) {
+          const btn = tapBtn;
+          const moved = tapMoved;
+          tapBtn = null;
+          tapTouchId = null;
+          tapMoved = false;
+          if (!cancelled && !moved && btn && !btn.disabled && btn.isConnected) {
+            btn.click();
+          }
+          break;
+        }
+      }
+    };
+
+    this.containerEl.addEventListener('touchend', (e) => endTouchTap(e, false), { passive: true });
+    this.containerEl.addEventListener('touchcancel', (e) => endTouchTap(e, true), { passive: true });
+    this.containerEl.addEventListener('dblclick', (e) => e.preventDefault());
+
     // Swipe down or tap collapse bar to return smoothly to Pads
     let collapsePointerId = null;
     let collapseStartY = 0;
@@ -563,10 +674,10 @@ export class SequencerView {
       });
     }
 
-    // MPC Swing vertical drag + tap cycle + double-tap reset
+    // MPC Swing vertical drag (0%..100% display -> 50..75 MPC feel) + tap cycle + double-tap reset
     let swgPid = null;
     let swgStartY = 0;
-    let swgStartVal = 50;
+    let swgStartPct = 0;
     let swgDragged = false;
     let swgLastTap = 0;
     let swgPushedUndo = false;
@@ -577,7 +688,7 @@ export class SequencerView {
       const pat = getActivePattern(this.state);
       if (now - swgLastTap < 280) {
         swgLastTap = 0;
-        if (pat.swing !== 50) {
+        if (swingToDisplayPct(pat.swing) !== 0) {
           this._pushUndoSnapshot();
           pat.swing = 50;
           this._syncHeaderControls();
@@ -588,7 +699,7 @@ export class SequencerView {
       swgLastTap = now;
       swgPid = e.pointerId;
       swgStartY = e.clientY;
-      swgStartVal = pat.swing;
+      swgStartPct = swingToDisplayPct(pat.swing);
       swgDragged = false;
       swgPushedUndo = false;
       try {
@@ -603,13 +714,14 @@ export class SequencerView {
       if (Math.abs(dy) > 4) swgDragged = true;
       if (!swgDragged) return;
       const pat = getActivePattern(this.state);
-      const next = Math.max(50, Math.min(75, Math.round(swgStartVal + dy / 5)));
-      if (next !== pat.swing) {
+      const nextPct = Math.max(0, Math.min(100, Math.round(swgStartPct + dy / 2)));
+      const nextInternal = displayPctToSwing(nextPct);
+      if (nextInternal !== pat.swing) {
         if (!swgPushedUndo) {
           this._pushUndoSnapshot();
           swgPushedUndo = true;
         }
-        pat.swing = next;
+        pat.swing = nextInternal;
         this._syncHeaderControls();
         this.onStateChange(this.state, { preservePhase: true });
       }
@@ -621,9 +733,10 @@ export class SequencerView {
       this.swingPill.classList.remove('is-dragging');
       if (!swgDragged) {
         const pat = getActivePattern(this.state);
+        const curPct = swingToDisplayPct(pat.swing);
         this._pushUndoSnapshot();
-        const nextPreset = SWING_TAP_PRESETS.find((v) => v > pat.swing) ?? SWING_TAP_PRESETS[0];
-        pat.swing = nextPreset;
+        const nextPresetPct = SWING_TAP_PRESETS_PCT.find((v) => v > curPct) ?? SWING_TAP_PRESETS_PCT[0];
+        pat.swing = displayPctToSwing(nextPresetPct);
         this._syncHeaderControls();
         this.onStateChange(this.state, { preservePhase: true });
       }
@@ -882,8 +995,12 @@ export class SequencerView {
       btn.classList.toggle('is-active', pat.bars === bars);
     }
 
-    this.swingValEl.textContent = `${pat.swing}%`;
-    this.swingPill.classList.toggle('is-active', pat.swing > 50);
+    const swingPct = swingToDisplayPct(pat.swing);
+    this.swingValEl.textContent = `${swingPct}%`;
+    this.swingPill.style.setProperty('--swing-pct', `${swingPct}%`);
+    this.swingPill.style.setProperty('--swing-bg-mix', `${(swingPct * 0.1).toFixed(2)}%`);
+    this.swingPill.style.setProperty('--swing-border-mix', `${(swingPct * 0.48).toFixed(2)}%`);
+    this.swingPill.classList.toggle('is-active', swingPct > 0);
 
     const hasSteps = patternHasSteps(pat);
     this.humBtn.disabled = !hasSteps;

@@ -64,7 +64,7 @@ export function createEmptyPattern(id = 'A', bars = 1) {
 export function clonePattern(pat, fallbackId = 'A') {
   const base = createEmptyPattern(pat?.id || fallbackId, pat?.bars || 1);
   if (!pat || typeof pat !== 'object') return base;
-  base.swing = Math.round(clamp(pat.swing ?? 50, 50, 75, 50));
+  base.swing = Math.round(clamp(pat.swing ?? 50, 50, 75, 50) * 100) / 100;
   if (Array.isArray(pat.tracks)) {
     for (let t = 0; t < 9; t++) {
       const srcTrack = pat.tracks[t];
