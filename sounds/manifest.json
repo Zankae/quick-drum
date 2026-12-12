@@ -109,6 +109,17 @@
       "color": "amber",
       "choke": "",
       "publishedAt": 1797108569606
+    },
+    {
+      "id": "pub_1797108614031_iu0u",
+      "name": "FOOTSTEP 6",
+      "shortLabel": "FOOTSTEP 6",
+      "category": "Perc",
+      "file": "sounds/pub_1797108614031_iu0u-footstep-6.wav",
+      "sha256": "4e4f35ee3013a87ba02ac9e866296010f99f4c57b5de02ab676b5050d81da86b",
+      "color": "amber",
+      "choke": "",
+      "publishedAt": 1797108615581
     }
   ]
 }
