@@ -59,13 +59,16 @@ import { ICONS } from './ui/icons.js';
 import { MasterFxView } from './ui/master-fx-view.js';
 import { PadEditor } from './ui/pad-editor.js';
 import { SequencerView } from './ui/sequencer-view.js';
+import {
+  getHoldTimings,
+  getMetronomeGain,
+  loadAppSettings,
+  SettingsModal,
+} from './ui/settings-modal.js';
 import { SyncModal } from './ui/sync-modal.js';
 import { TimelineRenderer } from './ui/timeline.js';
 
 const THEME_STORAGE_KEY = 'quick-drum-theme';
-const HOLD_DELAY_MS = 140;
-const HOLD_DRAG_UNLOCK_MS = 450;
-const HOLD_EDIT_MS = 900;
 const FX_HOLD_BYPASS_MS = 450;
 const TIMELINE_HOLD_SEQ_MS = 450;
 const HOLD_CIRCUMFERENCE = 113.1; // 2 * PI * 18
@@ -79,7 +82,9 @@ const KEY_TO_PAD = {
 
 class QuickDrumApp {
   constructor() {
+    this.appSettings = loadAppSettings();
     this.engine = new AudioEngine();
+    this.engine.setMetronomeVolume(getMetronomeGain(this.appSettings.metronomeLevel));
     this.builtinPresets = getBuiltinPresets();
     this.userPresets = [];
     this.publicPresets = []; // Synced from GitHub presets/manifest.json
@@ -130,6 +135,7 @@ class QuickDrumApp {
     this._initTheme();
     this._buildPadGrid();
     this._initSync();
+    this._initSettings();
     this._initEditor();
     this._initSynth();
     this._initFx();
@@ -206,6 +212,7 @@ class QuickDrumApp {
     this.exportBtn = document.getElementById('export-wav-btn');
     this.syncBtn = document.getElementById('sync-btn');
     this.themeBtn = document.getElementById('theme-toggle-btn');
+    this.settingsBtn = document.getElementById('settings-btn');
     this.themeColorMeta = document.querySelector('meta[name="theme-color"]');
 
     this.padStageEl = document.getElementById('pad-stage');
@@ -233,12 +240,14 @@ class QuickDrumApp {
     this.bpmValueEl = document.getElementById('bpm-value');
 
     this.editorBackdrop = document.getElementById('editor-backdrop');
+    this.settingsBackdrop = document.getElementById('settings-backdrop');
     this.statusPill = document.getElementById('status-pill');
 
     // Inject crisp SVG icons
     this.navSynthBtn.innerHTML = ICONS.sineWave;
     this.exportBtn.innerHTML = ICONS.exportWav;
     this.syncBtn.innerHTML = `${ICONS.cloud}<span class="sync-dot" aria-hidden="true"></span>`;
+    if (this.settingsBtn) this.settingsBtn.innerHTML = ICONS.settings;
     this.trashOverlayIconEl.innerHTML = ICONS.clear;
     this.undoBtn.innerHTML = ICONS.undo;
     this.clearBtn.innerHTML = ICONS.clear;
@@ -272,6 +281,7 @@ class QuickDrumApp {
     if (this.editor && this.editor.isOpen) this.editor.drawWaveform();
     if (this.synthView && this.activeView === 'synth') this.synthView.drawWaveform();
     if (this.fxView && this.activeView === 'fx') this.fxView.redrawMeter();
+    if (this.settingsModal) this.settingsModal.syncTheme();
   }
 
   setView(view) {
@@ -386,6 +396,7 @@ class QuickDrumApp {
         return;
       }
 
+      const timings = getHoldTimings(this.appSettings?.holdSpeed);
       const startTime = performance.now();
       holdState = {
         pointerId,
@@ -404,26 +415,22 @@ class QuickDrumApp {
         if (!holdState || holdState.pointerId !== pointerId) return;
         const elapsed = now - startTime;
 
-        if (elapsed >= HOLD_DELAY_MS) {
+        if (elapsed >= timings.delayMs) {
           padEl.classList.add('is-holding');
-          const progress = Math.min(1, elapsed / HOLD_EDIT_MS);
+          const progress = Math.min(1, elapsed / timings.editMs);
           ringProgress.style.strokeDashoffset = String(HOLD_CIRCUMFERENCE * (1 - progress));
         }
 
-        // Second half of hold (450ms–900ms): unlock drag-to-move / drag-to-trash with tactile buzz
-        if (!holdState.dragUnlocked && elapsed >= HOLD_DRAG_UNLOCK_MS) {
+        // Second half of hold: unlock drag-to-move / drag-to-trash with tactile buzz
+        if (!holdState.dragUnlocked && elapsed >= timings.dragUnlockMs) {
           holdState.dragUnlocked = true;
           holdState.unlockX = holdState.curX;
           holdState.unlockY = holdState.curY;
           padEl.classList.add('is-drag-ready');
-          if (navigator.vibrate) {
-            try {
-              navigator.vibrate(12);
-            } catch (_) {}
-          }
+          this._vibrate(12);
         }
 
-        if (elapsed >= HOLD_EDIT_MS) {
+        if (elapsed >= timings.editMs) {
           cancelHold();
           activePointers.delete(pointerId);
           padEl.classList.remove('is-pressed');
@@ -450,10 +457,13 @@ class QuickDrumApp {
       this._closePresetPopover();
       this.engine.unlock();
 
-      // Gentle expressive Y-axis velocity (bottom/center slightly punchier, never too soft)
-      const rect = padEl.getBoundingClientRect();
-      const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
-      const velocity = 0.84 + relY * 0.2;
+      // Expressive Y-axis velocity or full 100% punch (configurable in Settings)
+      let velocity = 1;
+      if (this.appSettings?.velocityMode !== 'fixed') {
+        const rect = padEl.getBoundingClientRect();
+        const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+        velocity = 0.84 + relY * 0.2;
+      }
 
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       padEl.classList.add('is-pressed');
@@ -1975,6 +1985,74 @@ class QuickDrumApp {
   }
 
   // =========================================================================
+  // App Settings, Haptics & Safe PWA Update
+  // =========================================================================
+
+  _vibrate(ms = 12) {
+    if (this.appSettings?.haptics === false) return;
+    if (navigator.vibrate) {
+      try {
+        navigator.vibrate(ms);
+      } catch (_) {}
+    }
+  }
+
+  _applyAppSettings(nextSettings) {
+    this.appSettings = { ...this.appSettings, ...nextSettings };
+    this.engine.setMetronomeVolume(getMetronomeGain(this.appSettings.metronomeLevel));
+    if (this.seqView) {
+      this.seqView.setGridDensity(this.appSettings.seqGrid);
+    }
+  }
+
+  _initSettings() {
+    if (!this.settingsBackdrop) return;
+    this.settingsModal = new SettingsModal({
+      backdropEl: this.settingsBackdrop,
+      settings: this.appSettings,
+      getTheme: () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'),
+      getStats: async () => {
+        const keys = await listSampleKeys().catch(() => []);
+        const presetsCount = this._getAllPresets().filter((p) => p.id !== 'init').length;
+        const soundsCount = this.getMergedSoundLibrary().length;
+        return {
+          presets: presetsCount,
+          sounds: soundsCount,
+          samples: keys.length,
+          syncConnected: isSyncConnected(loadSyncConfig()),
+        };
+      },
+      onSettingsChange: (next) => {
+        this._applyAppSettings(next);
+      },
+      onSetTheme: (theme) => {
+        this._applyTheme(theme, true);
+      },
+      onOpenSync: () => {
+        this.syncModal.open();
+      },
+      onRefreshApp: async () => {
+        await this._refreshAppCache();
+      },
+    });
+  }
+
+  async _refreshAppCache() {
+    this._flushPendingSaves();
+    try {
+      if ('caches' in window) {
+        const names = await caches.keys();
+        await Promise.all(names.map((name) => caches.delete(name)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => {})));
+      }
+    } catch (_) {}
+    window.location.reload();
+  }
+
+  // =========================================================================
   // Groovebox Beat Maker Sequencer (Hold / Swipe Up Timeline Dock)
   // =========================================================================
 
@@ -1985,6 +2063,8 @@ class QuickDrumApp {
       state: this.seqState,
       looper: this.looper,
       getPads: () => this.pads,
+      gridDensity: this.appSettings.seqGrid,
+      isHapticsEnabled: () => this.appSettings?.haptics !== false,
       onStateChange: (nextState, { preservePhase = true, statusWord = null } = {}) => {
         this.engine.unlock();
         this.seqState = cloneSequencerState(nextState);
@@ -2123,11 +2203,7 @@ class QuickDrumApp {
       triggered = true;
       pid = null;
       resetDockVisual();
-      if (navigator.vibrate) {
-        try {
-          navigator.vibrate(12);
-        } catch (_) {}
-      }
+      this._vibrate(12);
       this._openSequencerFromTimeline();
     };
 
@@ -2287,7 +2363,7 @@ class QuickDrumApp {
       this.loopBtn.innerHTML = ICONS.loopOverdub;
       this.loopBtn.setAttribute('aria-label', 'Stop overdub');
     } else {
-      this.loopBtn.innerHTML = ICONS.loopPlaying;
+      this.loopBtn.innerHTML = ICONS.loopOverdub;
       this.loopBtn.setAttribute('aria-label', 'Overdub loop');
     }
 
@@ -3263,14 +3339,17 @@ class QuickDrumApp {
 
     try {
       await this.engine.unlock();
+      const cycles = this.appSettings?.exportCycles || 1;
       const blob = await renderLoopToWav({
         loopData,
         pads: this.pads,
         getPadBuffer: (idx) => this.getPadBuffer(idx),
         fxState: this.masterFxState,
         sampleRate: this.engine.ctx?.sampleRate || 44100,
+        cycles,
       });
-      const filename = `quick-drum-${loopData.bpm}bpm.wav`;
+      const suffix = cycles > 1 ? `-${cycles}x` : '';
+      const filename = `quick-drum-${loopData.bpm}bpm${suffix}.wav`;
       downloadWavBlob(blob, filename);
       this._showStatus('WAV');
     } catch (_) {
@@ -3365,11 +3444,7 @@ class QuickDrumApp {
         fxHoldPointerId = null;
         fxHoldTriggered = true;
         this.navFxBtn.classList.remove('is-holding');
-        if (navigator.vibrate) {
-          try {
-            navigator.vibrate(14);
-          } catch (_) {}
-        }
+        this._vibrate(14);
         this.toggleMasterFxBypass();
       }, FX_HOLD_BYPASS_MS);
     });
@@ -3416,6 +3491,14 @@ class QuickDrumApp {
       const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
       this._applyTheme(next, true);
     });
+
+    // Settings & Help modal
+    if (this.settingsBtn) {
+      this.settingsBtn.addEventListener('click', () => {
+        this._closePresetPopover();
+        this.settingsModal?.open('settings');
+      });
+    }
 
     // Preset menu
     this.presetTrigger.addEventListener('click', (e) => {
@@ -3561,7 +3644,14 @@ class QuickDrumApp {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (this.editor.isOpen || this.synthView.isSaveOpen || this.syncModal.isOpen) return;
+      if (
+        this.editor.isOpen ||
+        this.synthView.isSaveOpen ||
+        this.syncModal.isOpen ||
+        this.settingsModal?.isOpen
+      ) {
+        return;
+      }
 
       if (this.activeView === 'synth') {
         if (e.code === 'Space') {

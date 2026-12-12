@@ -78,7 +78,7 @@ export function encodeAudioBufferToWavBlob(audioBuffer) {
 /**
  * Render loop events offline into a downloadable .wav Blob.
  */
-export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = null, sampleRate = 44100 }) {
+export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = null, sampleRate = 44100, cycles = 1 }) {
   if (!loopData || !loopData.duration || !loopData.events.length) {
     throw new Error('No loop to export');
   }
@@ -87,7 +87,8 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = 
   const sr = Number.isFinite(sampleRate) && sampleRate >= 8000 ? Math.round(sampleRate) : 44100;
   const loopDur = loopData.duration;
   const bpm = loopData.bpm || 116;
-  const loopSamples = Math.max(1, Math.round(loopDur * sr));
+  const captureCycles = cycles === 2 || cycles === 4 ? cycles : 1;
+  const loopSamples = Math.max(1, Math.round(loopDur * captureCycles * sr));
 
   // Resolve buffers & inspect active pad FX tails before allocating offline buffer
   const bufferMap = new Map();
@@ -126,7 +127,7 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = 
   const maxWarmupCycles = Math.min(MAX_WARMUP_CYCLES, maxCyclesByTime);
   const neededWarmupCycles = maxTailSec > 0 ? Math.ceil(maxTailSec / loopDur) : 1;
   const warmupCycles = Math.max(1, Math.min(maxWarmupCycles, neededWarmupCycles));
-  const totalCycles = warmupCycles + 1;
+  const totalCycles = warmupCycles + captureCycles;
 
   // Compensate for deterministic Web Audio lookahead/delay latency so beat 1 lands on sample 0
   const latencySec = LIMITER_LOOKAHEAD_SEC + getMasterFxLatencySec(fxState);
@@ -164,7 +165,7 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = 
 
   const chokeRegistry = new Map();
 
-  // Schedule warmup cycles (seeds reverb/echo/cymbal tails) + final captured cycle
+  // Schedule warmup cycles (seeds reverb/echo/cymbal tails) + captured cycles
   for (let cycle = 0; cycle < totalCycles; cycle++) {
     const baseTime = cycle * loopDur;
     for (const ev of loopData.events) {

@@ -108,6 +108,8 @@ export class SequencerView {
     onAuditionPad,
     onEditPad,
     onClose,
+    gridDensity = 'auto',
+    isHapticsEnabled = () => true,
   }) {
     this.containerEl = containerEl;
     this.state = cloneSequencerState(state);
@@ -123,6 +125,8 @@ export class SequencerView {
     this.onAuditionPad = onAuditionPad || (() => {});
     this.onEditPad = onEditPad || (() => {});
     this.onClose = onClose || (() => {});
+    this.isHapticsEnabled = isHapticsEnabled;
+    this._gridDensity = gridDensity === '8' || gridDensity === '16' ? gridDensity : 'auto';
 
     this._isVisible = false;
     this._selectedPad = 6; // Default to Pad 01 (bottom-left, index 6)
@@ -156,7 +160,22 @@ export class SequencerView {
     });
   }
 
+  setGridDensity(density) {
+    const normalized = density === '8' || density === '16' ? density : 'auto';
+    if (normalized === this._gridDensity) return;
+    this._gridDensity = normalized;
+    const next = this._computeStepsPerPage();
+    if (next !== this._stepsPerPage) {
+      this._stepsPerPage = next;
+      this._clampPageIndex();
+      this._syncSectionLoop();
+      this.renderAll();
+    }
+  }
+
   _computeStepsPerPage() {
+    if (this._gridDensity === '8') return 8;
+    if (this._gridDensity === '16') return 16;
     return window.innerWidth <= 560 ? 8 : 16;
   }
 
@@ -1092,7 +1111,7 @@ export class SequencerView {
             holdTimer = null;
             holdTriggered = true;
             btn.classList.remove('is-holding');
-            if (navigator.vibrate) {
+            if (this.isHapticsEnabled() && navigator.vibrate) {
               try {
                 navigator.vibrate(12);
               } catch (_) {}

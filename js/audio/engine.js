@@ -461,6 +461,10 @@ export class AudioEngine {
   /**
    * Crisp wooden/hardware metronome click — bypasses Master FX and WAV export.
    */
+  setMetronomeVolume(mult = 1) {
+    this.metronomeVolume = Math.max(0.2, Math.min(1.6, Number(mult) || 1));
+  }
+
   scheduleMetronomeClick(time, isDownbeat) {
     const ctx = this.ensureContext();
     const when = Math.max(time, ctx.currentTime);
@@ -472,7 +476,8 @@ export class AudioEngine {
     osc.frequency.setValueAtTime(freq, when);
     osc.frequency.exponentialRampToValueAtTime(freq * 0.65, when + 0.018);
 
-    const peak = isDownbeat ? 0.34 : 0.2;
+    const vol = Number.isFinite(this.metronomeVolume) ? this.metronomeVolume : 1;
+    const peak = (isDownbeat ? 0.34 : 0.2) * vol;
     gain.gain.setValueAtTime(0.0001, when);
     gain.gain.linearRampToValueAtTime(peak, when + 0.0012);
     gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.024);

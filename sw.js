@@ -3,7 +3,7 @@
  * Uses relative asset paths so caching works identically on localhost and GitHub Pages subpaths.
  */
 
-const CACHE_NAME = 'quick-drum-v22';
+const CACHE_NAME = 'quick-drum-v23';
 const PRECACHE_ASSETS = [
   './',
   './index.html',
@@ -28,6 +28,7 @@ const PRECACHE_ASSETS = [
   './js/ui/drum-synth-view.js',
   './js/ui/master-fx-view.js',
   './js/ui/sequencer-view.js',
+  './js/ui/settings-modal.js',
   './js/ui/sync-modal.js',
   './sounds/manifest.json',
   './presets/manifest.json',
