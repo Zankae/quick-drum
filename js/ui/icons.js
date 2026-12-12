@@ -55,6 +55,10 @@ export const ICONS = {
 
   cloud: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 18.5h11a4 4 0 0 0 .8-7.92A5.5 5.5 0 0 0 7.6 8.8 3.8 3.8 0 0 0 6.5 18.5Z"/></svg>`,
 
+  publicCloud: `<svg viewBox="0 0 24 24" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 18.5h11a4 4 0 0 0 .8-7.92A5.5 5.5 0 0 0 7.6 8.8 3.8 3.8 0 0 0 6.5 18.5Z"/></svg>`,
+
+  layerCombine: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9.2" cy="12" r="5.5"/><circle cx="14.8" cy="12" r="5.5"/></svg>`,
+
   cloudUpload: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 18.5h2.5m6 0h2.5a4 4 0 0 0 .8-7.92A5.5 5.5 0 0 0 7.6 8.8 3.8 3.8 0 0 0 6.5 18.5Z"/><path d="M12 19v-7"/><path d="m9.5 14.5 2.5-2.5 2.5 2.5"/></svg>`,
 
   refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"/><path d="M20 4v4.5h-4.5"/></svg>`,

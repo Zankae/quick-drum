@@ -15,7 +15,7 @@
 import { ICONS } from './icons.js';
 
 const SETTINGS_STORAGE_KEY = 'quick-drum-settings';
-export const APP_BUILD_TAG = 'v25';
+export const APP_BUILD_TAG = 'v26';
 
 export const DEFAULT_SETTINGS = Object.freeze({
   velocityMode: 'dynamic', // 'dynamic' | 'fixed'
@@ -289,6 +289,15 @@ export class SettingsModal {
                 </svg>
                 <strong>SYNTH</strong>
                 <span>3-Osc creator</span>
+              </div>
+              <div class="help-tb-item">
+                <svg class="help-mini-svg" viewBox="0 0 36 28" aria-hidden="true">
+                  <rect x="4" y="2" width="28" height="24" rx="5" class="hd-well"/>
+                  <circle cx="15" cy="14" r="5.5" fill="none" stroke="var(--accent)" stroke-width="1.9"/>
+                  <circle cx="21" cy="14" r="5.5" fill="none" stroke="var(--led-steel)" stroke-width="1.9"/>
+                </svg>
+                <strong>COMBINE</strong>
+                <span>Layer 2 sounds</span>
               </div>
               <div class="help-tb-item">
                 <svg class="help-mini-svg" viewBox="0 0 36 28" aria-hidden="true">

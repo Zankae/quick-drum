@@ -119,9 +119,21 @@ export function createDefaultPad(index, overrides = {}) {
     pad.name = '';
     pad.sampleId = null;
     pad.publicFile = null;
+  } else if (pad.sourceType === 'public') {
+    pad.visibility = 'public';
+  } else if (!overrides || overrides.visibility === undefined) {
+    pad.visibility = 'private';
   }
 
   return pad;
+}
+
+export function isPadPublic(pad) {
+  return Boolean(
+    pad &&
+      pad.sourceType !== 'empty' &&
+      (pad.sourceType === 'public' || pad.visibility === 'public')
+  );
 }
 
 export function createEmptyPads() {

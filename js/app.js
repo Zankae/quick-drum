@@ -27,6 +27,7 @@ import {
   createEmptyPads,
   getBuiltinPresets,
   inferSoundCategory,
+  isPadPublic,
   normalizePresetCategory,
   normalizeSoundCategory,
   PAD_COLORS,
@@ -61,6 +62,7 @@ import { DrumSynthView } from './ui/drum-synth-view.js';
 import { ICONS } from './ui/icons.js';
 import { MasterFxView } from './ui/master-fx-view.js';
 import { PadEditor } from './ui/pad-editor.js';
+import { SampleCombinerView } from './ui/sample-combiner-view.js';
 import { SequencerView } from './ui/sequencer-view.js';
 import {
   getHoldTimings,
@@ -68,6 +70,7 @@ import {
   loadAppSettings,
   SettingsModal,
 } from './ui/settings-modal.js';
+import { SoundSaveModal } from './ui/sound-save-modal.js';
 import { SyncModal } from './ui/sync-modal.js';
 import { TimelineRenderer } from './ui/timeline.js';
 
@@ -141,7 +144,9 @@ class QuickDrumApp {
     this._initSync();
     this._initSettings();
     this._initEditor();
+    this._initSoundSaveModal();
     this._initSynth();
+    this._initCombiner();
     this._initFx();
     this._initSequencer();
     this._initTimeline();
@@ -168,6 +173,7 @@ class QuickDrumApp {
     this.navPadsBtn = document.getElementById('nav-pads-btn');
     this.navPadDots = Array.from(this.navPadsBtn.querySelectorAll('.brand-mark span'));
     this.navSynthBtn = document.getElementById('nav-synth-btn');
+    this.navCombineBtn = document.getElementById('nav-combine-btn');
     this.navFxBtn = document.getElementById('nav-fx-btn');
     this.navFxDots = {
       eq: this.navFxBtn.querySelector('[data-fx-dot="eq"]'),
@@ -178,9 +184,11 @@ class QuickDrumApp {
     this.fxBypassBtn = document.getElementById('fx-bypass-btn');
     this.padsViewEl = document.getElementById('pads-view');
     this.synthViewEl = document.getElementById('synth-view');
+    this.combineViewEl = document.getElementById('combine-view');
     this.fxViewEl = document.getElementById('fx-view');
     this.seqViewEl = document.getElementById('seq-view');
     this.synthSaveBackdrop = document.getElementById('synth-save-backdrop');
+    this.combinePickerBackdrop = document.getElementById('combine-picker-backdrop');
     this.syncBackdrop = document.getElementById('sync-backdrop');
 
     this.presetTrigger = document.getElementById('preset-trigger');
@@ -249,6 +257,7 @@ class QuickDrumApp {
 
     // Inject crisp SVG icons
     this.navSynthBtn.innerHTML = ICONS.sineWave;
+    if (this.navCombineBtn) this.navCombineBtn.innerHTML = ICONS.layerCombine;
     this.exportBtn.innerHTML = ICONS.exportWav;
     this.syncBtn.innerHTML = `${ICONS.cloud}<span class="sync-dot" aria-hidden="true"></span>`;
     if (this.settingsBtn) this.settingsBtn.innerHTML = ICONS.settings;
@@ -281,40 +290,51 @@ class QuickDrumApp {
     }
     this.timeline?.invalidateTheme?.();
     this.fxView?.invalidateTheme?.();
+    this.synthView?.invalidateTheme?.();
+    this.combineView?.invalidateTheme?.();
+    this.editor?.invalidateTheme?.();
     if (this.timeline) this.timeline.draw();
     if (this.editor && this.editor.isOpen) this.editor.drawWaveform();
     if (this.synthView && this.activeView === 'synth') this.synthView.drawWaveform();
+    if (this.combineView && this.activeView === 'combine') this.combineView.drawAllWaveforms();
     if (this.fxView && this.activeView === 'fx') this.fxView.redrawMeter();
     if (this.settingsModal) this.settingsModal.syncTheme();
   }
 
   setView(view) {
-    if (view !== 'pads' && view !== 'synth' && view !== 'fx' && view !== 'seq') return;
+    if (view !== 'pads' && view !== 'synth' && view !== 'combine' && view !== 'fx' && view !== 'seq') {
+      return;
+    }
     if (this.activeView === view) return;
     if (this._padDrag) this._finishPadDrag(true);
     this._flushPendingSaves();
     this.activeView = view;
     this._closePresetPopover();
     if (this.editor.isOpen) this.editor.close();
-    if (this.synthView.isSaveOpen) this.synthView.closeSaveModal();
+    if (this.soundSaveModal?.isOpen) this.soundSaveModal.close();
+    if (this.combineView?.isPickerOpen) this.combineView.closePicker();
 
     this.appShell.dataset.view = view;
     const isPads = view === 'pads';
     const isSynth = view === 'synth';
+    const isCombine = view === 'combine';
     const isFx = view === 'fx';
     const isSeq = view === 'seq';
 
     this.padsViewEl.hidden = !isPads;
     this.synthViewEl.hidden = !isSynth;
+    if (this.combineViewEl) this.combineViewEl.hidden = !isCombine;
     this.fxViewEl.hidden = !isFx;
     if (this.seqViewEl) this.seqViewEl.hidden = !isSeq;
 
     this.navPadsBtn.classList.toggle('is-active', isPads);
     this.navSynthBtn.classList.toggle('is-active', isSynth);
+    if (this.navCombineBtn) this.navCombineBtn.classList.toggle('is-active', isCombine);
     this.navFxBtn.classList.toggle('is-active', isFx);
 
     this.navPadsBtn.removeAttribute('aria-current');
     this.navSynthBtn.removeAttribute('aria-current');
+    if (this.navCombineBtn) this.navCombineBtn.removeAttribute('aria-current');
     this.navFxBtn.removeAttribute('aria-current');
 
     if (isPads) {
@@ -325,11 +345,14 @@ class QuickDrumApp {
       }
     } else if (isSynth) {
       this.navSynthBtn.setAttribute('aria-current', 'page');
+    } else if (isCombine) {
+      if (this.navCombineBtn) this.navCombineBtn.setAttribute('aria-current', 'page');
     } else if (isFx) {
       this.navFxBtn.setAttribute('aria-current', 'page');
     }
 
     this.synthView.setVisible(isSynth);
+    if (this.combineView) this.combineView.setVisible(isCombine);
     if (this.fxView) this.fxView.setVisible(isFx);
     if (this.seqView) this.seqView.setVisible(isSeq);
   }
@@ -356,6 +379,7 @@ class QuickDrumApp {
         <div class="pad-top">
           <span class="pad-index">${displayNum}</span>
           <span class="pad-status">
+            <span class="pad-public-cloud" aria-hidden="true">${ICONS.publicCloud}</span>
             <span class="pad-choke"></span>
             <span class="pad-led"></span>
           </span>
@@ -586,10 +610,12 @@ class QuickDrumApp {
     ghost.style.height = `${originRect.height}px`;
 
     const displayNum = String(PAD_DISPLAY_NUMBERS[originIdx]).padStart(2, '0');
+    const isPublic = isPadPublic(pad);
     ghost.innerHTML = `
       <div class="pad-top">
         <span class="pad-index">${displayNum}</span>
         <span class="pad-status">
+          <span class="pad-public-cloud${isPublic ? ' is-visible' : ''}" aria-hidden="true">${ICONS.publicCloud}</span>
           <span class="pad-choke"></span>
           <span class="pad-led"></span>
         </span>
@@ -936,6 +962,7 @@ class QuickDrumApp {
     if (!pad || !el) return;
 
     const loaded = pad.sourceType !== 'empty';
+    const isPublic = isPadPublic(pad);
     el.classList.toggle('is-loaded', loaded);
     if (this.navPadDots && this.navPadDots[index]) {
       this.navPadDots[index].classList.toggle('is-loaded', loaded);
@@ -947,12 +974,20 @@ class QuickDrumApp {
     const nameEl = el.querySelector('.pad-name');
     nameEl.textContent = loaded ? pad.name || '' : '';
 
+    const cloudEl = el.querySelector('.pad-public-cloud');
+    if (cloudEl) {
+      cloudEl.classList.toggle('is-visible', isPublic);
+    }
+
     const chokeEl = el.querySelector('.pad-choke');
     chokeEl.textContent = loaded && pad.choke ? pad.choke : '';
     chokeEl.classList.toggle('is-visible', Boolean(loaded && pad.choke));
 
     const num = String(PAD_DISPLAY_NUMBERS[index]).padStart(2, '0');
-    el.setAttribute('aria-label', loaded ? `Pad ${num} ${pad.name}` : `Pad ${num} empty`);
+    el.setAttribute(
+      'aria-label',
+      loaded ? `Pad ${num} ${pad.name}${isPublic ? ', public' : ''}` : `Pad ${num} empty`
+    );
 
     if (refreshSeq && this.seqView) {
       this.seqView.refreshPads();
@@ -1088,6 +1123,9 @@ class QuickDrumApp {
       await saveMeta('cachedPublicSounds', list);
       if (this.editor && this.editor.isOpen) {
         this.editor.refresh();
+      }
+      if (this.combineView && this.combineView.isPickerOpen) {
+        this.combineView._renderPickerList();
       }
       return list.length;
     }
@@ -1792,18 +1830,17 @@ class QuickDrumApp {
     };
   }
 
-  _initSynth() {
-    this.synthView = new DrumSynthView({
-      containerEl: this.synthViewEl,
-      saveBackdropEl: this.synthSaveBackdrop,
-      engine: this.engine,
+  _initSoundSaveModal() {
+    this.soundSaveModal = new SoundSaveModal({
+      backdropEl: this.synthSaveBackdrop,
       getPads: () => this.pads,
       onDownloadWav: async (audioBuffer, name) => {
         const blob = encodeAudioBufferToWavBlob(audioBuffer);
-        const slug = name
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, '') || 'drum-synth';
+        const slug =
+          name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '') || 'quick-drum';
         downloadWavBlob(blob, `${slug}.wav`);
         this._showStatus('WAV');
       },
@@ -1814,7 +1851,7 @@ class QuickDrumApp {
           const arrayBuffer = await wavBlob.arrayBuffer();
           const audioHash = await computeAudioHash(arrayBuffer);
 
-          // If this exact synth sound is already published publicly, avoid creating a duplicate private twin
+          // If this exact sound is already published publicly, avoid creating a duplicate private twin
           const existingPublic =
             meta?.publicEntry ||
             (await this._findExistingPublicSound(audioHash, { params: null, matchName: name }));
@@ -1940,6 +1977,67 @@ class QuickDrumApp {
         if (saved) this._gcOrphanedSamples().catch(() => {});
         return result;
       },
+    });
+  }
+
+  _initSynth() {
+    this.synthView = new DrumSynthView({
+      containerEl: this.synthViewEl,
+      saveModal: this.soundSaveModal,
+      engine: this.engine,
+    });
+  }
+
+  async _resolveLibraryEntryBuffer(entry) {
+    if (!entry) return null;
+    const sampleId = entry.sampleId || entry.id;
+    if (!sampleId) return null;
+
+    if (entry.sourceType === 'public' || entry.visibility === 'public') {
+      return await this._ensurePublicSoundDecoded(sampleId, entry.file);
+    }
+
+    if (this.customBuffers.has(sampleId)) {
+      return this.customBuffers.get(sampleId);
+    }
+
+    const rec = await loadSampleBlob(sampleId);
+    if (rec && rec.arrayBuffer) {
+      try {
+        const decoded = await this.engine.decodeAudioData(rec.arrayBuffer);
+        this.customBuffers.set(sampleId, decoded);
+        return decoded;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  async _resolvePadBuffer(padIndex) {
+    const existing = this.getPadBuffer(padIndex);
+    if (existing) return existing;
+    const pad = this.pads[padIndex];
+    if (!pad || pad.sourceType === 'empty' || !pad.sampleId) return null;
+    if (pad.sourceType === 'public') {
+      return await this._ensurePublicSoundDecoded(pad.sampleId, pad.publicFile);
+    }
+    await this._decodeCustomPadSamples([pad]);
+    return this.getPadBuffer(padIndex);
+  }
+
+  _initCombiner() {
+    if (!this.combineViewEl || !this.combinePickerBackdrop) return;
+    this.combineView = new SampleCombinerView({
+      containerEl: this.combineViewEl,
+      pickerBackdropEl: this.combinePickerBackdrop,
+      saveModal: this.soundSaveModal,
+      engine: this.engine,
+      getBpm: () => this.looper.bpm,
+      getPads: () => this.pads,
+      getPadBuffer: (idx) => this.getPadBuffer(idx),
+      resolvePadBuffer: (idx) => this._resolvePadBuffer(idx),
+      getSoundLibrary: () => this.getMergedSoundLibrary(),
+      resolveLibraryBuffer: (entry) => this._resolveLibraryEntryBuffer(entry),
+      onStatus: (word) => this._showStatus(word),
     });
   }
 
@@ -3524,12 +3622,18 @@ class QuickDrumApp {
       }
     });
 
-    // View navigation (Pads <-> Drum Synth <-> Master FX)
+    // View navigation (Pads <-> Drum Synth <-> Sample Combiner <-> Master FX)
     this.navPadsBtn.addEventListener('click', () => this.setView('pads'));
     this.navSynthBtn.addEventListener('click', () => {
       this.engine.unlock();
       this.setView('synth');
     });
+    if (this.navCombineBtn) {
+      this.navCombineBtn.addEventListener('click', () => {
+        this.engine.unlock();
+        this.setView('combine');
+      });
+    }
 
     // FX nav button: tap to open FX page, hold to toggle global FX bypass
     let fxHoldTimer = null;
@@ -3765,7 +3869,8 @@ class QuickDrumApp {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (
         this.editor.isOpen ||
-        this.synthView.isSaveOpen ||
+        this.soundSaveModal?.isOpen ||
+        this.combineView?.isPickerOpen ||
         this.syncModal.isOpen ||
         this.settingsModal?.isOpen
       ) {
@@ -3776,6 +3881,14 @@ class QuickDrumApp {
         if (e.code === 'Space') {
           e.preventDefault();
           this.synthView.audition();
+        }
+        return;
+      }
+
+      if (this.activeView === 'combine') {
+        if (e.code === 'Space') {
+          e.preventDefault();
+          this.combineView?.audition();
         }
         return;
       }

@@ -16,7 +16,7 @@
  *      FILT  (-100% LP .. +100% HP per-step filter lock)
  */
 
-import { PAD_COLORS, PAD_DISPLAY_NUMBERS } from '../state/presets.js';
+import { isPadPublic, PAD_COLORS, PAD_DISPLAY_NUMBERS } from '../state/presets.js';
 import {
   clearPattern,
   clearTrack,
@@ -398,6 +398,7 @@ export class SequencerView {
             <div class="seq-param-track-id">
               <span class="seq-param-led" id="seq-param-led"></span>
               <span class="seq-param-track-name" id="seq-param-track-name">PAD 01</span>
+              <span class="seq-param-cloud" id="seq-param-cloud" aria-hidden="true">${ICONS.publicCloud}</span>
             </div>
 
             <div class="seq-param-tabs" id="seq-param-tabs" role="tablist" aria-label="Step Fine Control">
@@ -455,6 +456,7 @@ export class SequencerView {
 
     this.paramLedEl = this.containerEl.querySelector('#seq-param-led');
     this.paramTrackNameEl = this.containerEl.querySelector('#seq-param-track-name');
+    this.paramCloudEl = this.containerEl.querySelector('#seq-param-cloud');
     this.paramTabBtns = Array.from(this.containerEl.querySelectorAll('.seq-param-tab'));
     this.paramReadoutEl = this.containerEl.querySelector('#seq-param-readout');
     this.shiftLeftBtn = this.containerEl.querySelector('#seq-shift-left');
@@ -1209,6 +1211,7 @@ export class SequencerView {
     for (const padIdx of visiblePads) {
       const pad = pads[padIdx];
       const loaded = Boolean(pad && pad.sourceType !== 'empty');
+      const isPublic = isPadPublic(pad);
       const padNum = String(PAD_DISPLAY_NUMBERS[padIdx] ?? padIdx + 1).padStart(2, '0');
       const padName = loaded ? pad.name || `PAD ${padNum}` : `PAD ${padNum}`;
       const ledVar = getColorCssVar(pad?.color || 'amber');
@@ -1229,10 +1232,13 @@ export class SequencerView {
       const idBtn = document.createElement('button');
       idBtn.type = 'button';
       idBtn.className = 'seq-track-id';
-      idBtn.title = 'Tap to audition & select · Hold to edit pad';
+      idBtn.title = isPublic
+        ? 'Public sound · Tap to audition & select · Hold to edit pad'
+        : 'Tap to audition & select · Hold to edit pad';
       idBtn.innerHTML = `
         <span class="seq-track-led" aria-hidden="true"></span>
         <span class="seq-track-name"></span>
+        ${isPublic ? `<span class="seq-track-cloud" aria-hidden="true">${ICONS.publicCloud}</span>` : ''}
       `;
       idBtn.querySelector('.seq-track-name').textContent = padName;
 
@@ -1530,6 +1536,9 @@ export class SequencerView {
 
     this.paramLedEl.style.background = `var(${ledVar})`;
     this.paramTrackNameEl.textContent = padName;
+    if (this.paramCloudEl) {
+      this.paramCloudEl.classList.toggle('is-visible', isPadPublic(pad));
+    }
     this.paramBarsEl.style.setProperty('--track-led', `var(${ledVar})`);
 
     for (const btn of this.paramTabBtns) {

@@ -13,12 +13,6 @@ import {
   renderSynthPatch,
   SYNTH_WAVEFORMS,
 } from '../audio/drum-synth.js';
-import {
-  inferSoundCategory,
-  PAD_COLORS,
-  PAD_DISPLAY_NUMBERS,
-  SOUND_CATEGORIES,
-} from '../state/presets.js';
 import { ICONS } from './icons.js';
 import { describeArc, normToValue, updateKnobVisual, valueToNorm } from './knob-utils.js';
 
@@ -114,24 +108,10 @@ const DRIVE_SPEC = {
 };
 
 export class DrumSynthView {
-  constructor({
-    containerEl,
-    saveBackdropEl,
-    engine,
-    getPads,
-    onDownloadWav,
-    onSaveToLibrary,
-    onPublishPublic,
-    onSaveToPad,
-  }) {
+  constructor({ containerEl, saveModal, engine }) {
     this.containerEl = containerEl;
-    this.saveBackdropEl = saveBackdropEl;
+    this.saveModal = saveModal;
     this.engine = engine;
-    this.getPads = getPads;
-    this.onDownloadWav = onDownloadWav;
-    this.onSaveToLibrary = onSaveToLibrary;
-    this.onPublishPublic = onPublishPublic;
-    this.onSaveToPad = onSaveToPad;
 
     this.templates = createSynthTemplates();
     this.activeTemplateId = 'kick';
@@ -143,13 +123,9 @@ export class DrumSynthView {
     this._previewSource = null;
     this._oscRefs = [];
     this._driveRef = null;
-    this._pendingOverridePad = null;
     this._isVisible = false;
-    this._isPublishing = false;
-    this._savedForBuffer = null;
 
     this._buildDOM();
-    this._buildSaveModal();
     this._bindEvents();
     this._syncUI();
   }
@@ -427,78 +403,6 @@ export class DrumSynthView {
     });
   }
 
-  // =========================================================================
-  // Save Modal (Download .WAV, Save to Sounds, Assign to Pad w/ Override Check)
-  // =========================================================================
-
-  _buildSaveModal() {
-    this.saveBackdropEl.innerHTML = `
-      <div class="save-sheet" role="dialog" aria-modal="true" aria-labelledby="synth-save-name">
-        <div class="save-sheet-header">
-          <input
-            type="text"
-            id="synth-save-name"
-            class="save-name-input"
-            maxlength="18"
-            placeholder="DRUM NAME"
-            autocomplete="off"
-            spellcheck="false"
-          />
-          <select class="cat-select is-modal" id="synth-save-category" aria-label="Sound Category">
-            ${SOUND_CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join('')}
-          </select>
-          <button type="button" class="icon-btn" id="synth-save-close-btn" aria-label="Close">
-            ${ICONS.close}
-          </button>
-        </div>
-
-        <div class="save-sheet-body">
-          <div class="save-direct-actions">
-            <button type="button" class="save-dest-btn" id="synth-download-wav-btn">
-              ${ICONS.exportWav}
-              <span>Download .WAV</span>
-            </button>
-            <button type="button" class="save-dest-btn" id="synth-save-library-btn">
-              ${ICONS.plus}
-              <span>Save Private</span>
-            </button>
-            <button type="button" class="save-dest-btn is-public-dest" id="synth-publish-public-btn">
-              ${ICONS.cloudUpload}
-              <span>Publish Public</span>
-            </button>
-          </div>
-
-          <div class="save-pad-section">
-            <div class="save-section-head">
-              <span class="save-section-label">ASSIGN TO PAD</span>
-            </div>
-            <div class="mini-pad-grid" id="synth-mini-pad-grid"></div>
-
-            <div class="override-bar" id="synth-override-bar" aria-live="polite">
-              <span class="override-text" id="synth-override-text"></span>
-              <div class="override-actions">
-                <button type="button" class="override-btn" id="synth-override-cancel">Cancel</button>
-                <button type="button" class="override-btn is-confirm" id="synth-override-confirm">Override</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-
-    this.saveNameInput = this.saveBackdropEl.querySelector('#synth-save-name');
-    this.saveCategorySelect = this.saveBackdropEl.querySelector('#synth-save-category');
-    this.saveCloseBtn = this.saveBackdropEl.querySelector('#synth-save-close-btn');
-    this.downloadWavBtn = this.saveBackdropEl.querySelector('#synth-download-wav-btn');
-    this.saveLibraryBtn = this.saveBackdropEl.querySelector('#synth-save-library-btn');
-    this.publishPublicBtn = this.saveBackdropEl.querySelector('#synth-publish-public-btn');
-    this.miniPadGrid = this.saveBackdropEl.querySelector('#synth-mini-pad-grid');
-    this.overrideBar = this.saveBackdropEl.querySelector('#synth-override-bar');
-    this.overrideText = this.saveBackdropEl.querySelector('#synth-override-text');
-    this.overrideCancelBtn = this.saveBackdropEl.querySelector('#synth-override-cancel');
-    this.overrideConfirmBtn = this.saveBackdropEl.querySelector('#synth-override-confirm');
-  }
-
   _bindEvents() {
     this.playBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -529,192 +433,29 @@ export class DrumSynthView {
 
     this.openSaveBtn.addEventListener('click', () => this.openSaveModal());
 
-    // Save modal interactions
-    this.saveBackdropEl.addEventListener('pointerdown', (e) => {
-      if (e.target === this.saveBackdropEl) {
-        this.closeSaveModal();
-      }
-    });
-
-    this.saveCloseBtn.addEventListener('click', () => this.closeSaveModal());
-
-    this.saveNameInput.addEventListener('input', () => {
-      this.patch.patchName = this.saveNameInput.value.toUpperCase();
-    });
-
-    this.downloadWavBtn.addEventListener('click', async () => {
-      const buf = this.ensureRenderedBuffer();
-      const name = this._getCleanSoundName();
-      await this.onDownloadWav(buf, name);
-    });
-
-    this.saveLibraryBtn.addEventListener('click', async () => {
-      const buf = this.ensureRenderedBuffer();
-      const name = this._getCleanSoundName();
-      const category = this.saveCategorySelect.value;
-      const res = await this.onSaveToLibrary(buf, name, category, this._getSavedMeta(buf));
-      if (res && typeof res === 'object') {
-        this._recordSavedMeta(buf, res);
-      }
-    });
-
-    this.publishPublicBtn.addEventListener('click', async () => {
-      if (this._isPublishing || !this.onPublishPublic) return;
-      const buf = this.ensureRenderedBuffer();
-      const name = this._getCleanSoundName();
-      const category = this.saveCategorySelect.value;
-      this._isPublishing = true;
-      this.publishPublicBtn.disabled = true;
-      this.publishPublicBtn.classList.add('is-busy');
-      this.publishPublicBtn.innerHTML = `${ICONS.spinner}<span>Publishing</span>`;
-      try {
-        const published = await this.onPublishPublic(buf, name, category, this._getSavedMeta(buf));
-        if (published && typeof published === 'object' && published.id) {
-          this._recordSavedMeta(buf, { publicEntry: published, localSampleId: null });
-        }
-      } finally {
-        this._isPublishing = false;
-        this.publishPublicBtn.disabled = false;
-        this.publishPublicBtn.classList.remove('is-busy');
-        this.publishPublicBtn.innerHTML = `${ICONS.cloudUpload}<span>Publish Public</span>`;
-      }
-    });
-
-    this.overrideCancelBtn.addEventListener('click', () => {
-      this._clearPendingOverride();
-    });
-
-    this.overrideConfirmBtn.addEventListener('click', async () => {
-      if (this._pendingOverridePad === null) return;
-      const targetIdx = this._pendingOverridePad;
-      const buf = this.ensureRenderedBuffer();
-      const name = this._getCleanSoundName();
-      this._clearPendingOverride();
-      const res = await this.onSaveToPad(targetIdx, buf, name, this._getSavedMeta(buf));
-      if (res && typeof res === 'object') {
-        this._recordSavedMeta(buf, res);
-      }
-      this.closeSaveModal();
-    });
-
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.isSaveOpen) {
-        this.closeSaveModal();
-      }
-    });
-
     window.addEventListener('resize', () => {
       if (this._isVisible) this.drawWaveform();
     });
   }
 
   get isSaveOpen() {
-    return this.saveBackdropEl.classList.contains('is-open');
-  }
-
-  _getCleanSoundName() {
-    return (this.saveNameInput.value || this.patch.patchName || 'SYNTH DRUM')
-      .trim()
-      .slice(0, 18)
-      .toUpperCase() || 'SYNTH DRUM';
+    return Boolean(this.saveModal?.isOpen);
   }
 
   openSaveModal() {
-    this.ensureRenderedBuffer();
-    this._clearPendingOverride();
-    const cleanName = this.patch.patchName || 'SYNTH DRUM';
-    this.saveNameInput.value = cleanName;
-    this.saveCategorySelect.value = inferSoundCategory(cleanName);
-    this._renderMiniPadGrid();
-    this.saveBackdropEl.classList.add('is-open');
-    this.saveBackdropEl.setAttribute('aria-hidden', 'false');
+    if (!this.saveModal) return;
+    this.saveModal.open({
+      getBuffer: () => this.ensureRenderedBuffer(),
+      defaultName: this.patch.patchName || 'SYNTH DRUM',
+      fallbackName: 'SYNTH DRUM',
+      onNameChange: (upper) => {
+        this.patch.patchName = upper;
+      },
+    });
   }
 
   closeSaveModal() {
-    this._clearPendingOverride();
-    this.saveBackdropEl.classList.remove('is-open');
-    this.saveBackdropEl.setAttribute('aria-hidden', 'true');
-  }
-
-  _clearPendingOverride() {
-    this._pendingOverridePad = null;
-    this.overrideBar.classList.remove('is-visible');
-    const prev = this.miniPadGrid.querySelector('.is-pending');
-    if (prev) prev.classList.remove('is-pending');
-  }
-
-  _renderMiniPadGrid() {
-    const pads = this.getPads();
-    this.miniPadGrid.innerHTML = '';
-
-    for (let i = 0; i < 9; i++) {
-      const pad = pads[i];
-      const loaded = pad && pad.sourceType !== 'empty';
-      const displayNum = String(PAD_DISPLAY_NUMBERS[i]).padStart(2, '0');
-      const colorSpec = PAD_COLORS.find((c) => c.id === pad?.color) || PAD_COLORS[0];
-
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `mini-pad${loaded ? ' is-occupied' : ''}`;
-      btn.dataset.padIndex = String(i);
-      btn.style.setProperty('--pad-led', `var(${colorSpec.cssVar})`);
-      btn.setAttribute('aria-label', loaded ? `Pad ${displayNum} ${pad.name || ''}` : `Pad ${displayNum} empty`);
-
-      btn.innerHTML = `
-        <span class="mini-pad-top">
-          <span class="mini-pad-num">${displayNum}</span>
-          <span class="mini-pad-led"></span>
-        </span>
-        <span class="mini-pad-name"></span>
-      `;
-      btn.querySelector('.mini-pad-name').textContent = loaded ? pad.name || '' : '';
-
-      btn.addEventListener('click', async () => {
-        if (loaded) {
-          // Guard against accidental overwrite — show clean inline override confirmation
-          this._clearPendingOverride();
-          this._pendingOverridePad = i;
-          btn.classList.add('is-pending');
-          this.overrideText.textContent = `Replace ${displayNum} ${pad.name || 'PAD'}?`;
-          this.overrideBar.classList.add('is-visible');
-        } else {
-          // Empty pad — save straight onto it immediately
-          this._clearPendingOverride();
-          const buf = this.ensureRenderedBuffer();
-          const name = this._getCleanSoundName();
-          const res = await this.onSaveToPad(i, buf, name, this._getSavedMeta(buf));
-          if (res && typeof res === 'object') {
-            this._recordSavedMeta(buf, res);
-          }
-          this.closeSaveModal();
-        }
-      });
-
-      this.miniPadGrid.appendChild(btn);
-    }
-  }
-
-  _getSavedMeta(buf) {
-    if (!buf || !this._savedForBuffer || this._savedForBuffer.buffer !== buf) {
-      return null;
-    }
-    return {
-      publicEntry: this._savedForBuffer.publicEntry || null,
-      localSampleId: this._savedForBuffer.localSampleId || null,
-    };
-  }
-
-  _recordSavedMeta(buf, patch) {
-    if (!buf || !patch) return;
-    const prev =
-      this._savedForBuffer && this._savedForBuffer.buffer === buf
-        ? this._savedForBuffer
-        : { buffer: buf, publicEntry: null, localSampleId: null };
-    this._savedForBuffer = {
-      buffer: buf,
-      publicEntry: 'publicEntry' in patch ? patch.publicEntry : prev.publicEntry,
-      localSampleId: 'localSampleId' in patch ? patch.localSampleId : prev.localSampleId,
-    };
+    this.saveModal?.close();
   }
 
   // =========================================================================
@@ -761,7 +502,6 @@ export class DrumSynthView {
         this._previewRafId = null;
       }
       this.renderedBuffer = renderSynthPatch(ctx, this.patch);
-      this._savedForBuffer = null;
       this._renderDirty = false;
       if (this._isVisible) {
         this.drawWaveform();
@@ -779,7 +519,6 @@ export class DrumSynthView {
       this.engine.ensureContext();
     }
     this.renderedBuffer = renderSynthPatch(this.engine.ctx, this.patch);
-    this._savedForBuffer = null;
     this._renderDirty = false;
     if (this._isVisible) {
       this.drawWaveform();

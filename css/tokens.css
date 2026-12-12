@@ -61,6 +61,7 @@
   --signal-overdub-glow: rgba(232, 150, 46, 0.42);
   --signal-play: #ECEAE4;
   --signal-metro: #D6A14A;
+  --signal-public: #34C77B;
 
   /* Waveform & Canvas */
   --canvas-bg: #101114;
@@ -162,6 +163,7 @@
   --signal-overdub-glow: rgba(212, 126, 26, 0.34);
   --signal-play: #1C1E21;
   --signal-metro: #B87D1E;
+  --signal-public: #1F9D5B;
 
   /* Waveform & Canvas */
   --canvas-bg: #E5E2DA;

@@ -68,6 +68,12 @@
           ></button>
           <button
             type="button"
+            class="nav-btn"
+            id="nav-combine-btn"
+            aria-label="Combine Samples"
+          ></button>
+          <button
+            type="button"
             class="nav-btn nav-btn-fx"
             id="nav-fx-btn"
             aria-label="Master FX (hold to bypass)"
@@ -260,18 +266,24 @@
     <!-- View 2: 3-Oscillator Drum Creator Synth -->
     <section class="synth-view" id="synth-view" aria-label="Drum Creator Synth" hidden></section>
 
-    <!-- View 3: 4-Module Master FX Rack -->
+    <!-- View 3: Dual-Sample Combiner & Layer Mixer -->
+    <section class="combine-view" id="combine-view" aria-label="Sample Combiner" hidden></section>
+
+    <!-- View 4: 4-Module Master FX Rack -->
     <section class="fx-view" id="fx-view" aria-label="Master FX" hidden></section>
 
-    <!-- View 4: Hardware Groovebox Beat Sequencer (Hold or Swipe Up Timeline Dock) -->
+    <!-- View 5: Hardware Groovebox Beat Sequencer (Hold or Swipe Up Timeline Dock) -->
     <section class="seq-view" id="seq-view" aria-label="Beat Maker Sequencer" hidden></section>
   </div>
 
   <!-- Pad Edit Sheet Modal (Opens on long-press of any pad) -->
   <div class="editor-backdrop" id="editor-backdrop" aria-hidden="true"></div>
 
-  <!-- Drum Synth Save Sheet Modal -->
+  <!-- Shared Sound Save Sheet Modal (Drum Synth & Sample Combiner) -->
   <div class="save-backdrop" id="synth-save-backdrop" aria-hidden="true"></div>
+
+  <!-- Sample Combiner Multi-Source Picker Modal -->
+  <div class="picker-backdrop" id="combine-picker-backdrop" aria-hidden="true"></div>
 
   <!-- GitHub Sync Settings Sheet Modal -->
   <div class="sync-backdrop" id="sync-backdrop" aria-hidden="true"></div>
