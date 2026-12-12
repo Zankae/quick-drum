@@ -30,6 +30,7 @@ export class Looper {
     this.events = []; // { id, padIndex, velocity, rawTime, takeId, recordedInCycle, prob?, probGroup?, overrides?, source? }
     this.loopDuration = 0; // seconds
     this.bpmLocked = false; // true when events are driven by the step sequencer (always scales cleanly with BPM)
+    this.recordedWithMetronome = false; // true if metronome ran during the live base recording
     this.sectionLoop = null; // { startRatio, endRatio } | null — loops a single bar/section once reached
     this.currentTakeId = 0;
     this._nextEventId = 1;
@@ -52,6 +53,7 @@ export class Looper {
     this._metroOrigin = 0;
     this._metroNextBeatIndex = 0;
     this._metroLastLoopBeatAbs = -1;
+    this._metroVisualTimers = new Set();
 
     this._timerId = null;
     this._lookaheadSec = 0.11;
@@ -187,9 +189,11 @@ export class Looper {
       } else {
         this._setPlaybackAnchor(now, 0);
       }
-      // Never rewind _lastScheduledAbs behind already-scheduled AudioContext lookahead voices
-      // (otherwise rapid live slider tweaks stack duplicate overlapping voices and spike volume!)
-      this._lastScheduledAbs = Math.max(prevLastScheduled, this._playAnchorTime - 0.0005, now - 0.0005);
+      // Never rewind _lastScheduledAbs behind already-scheduled lookahead voices during live tweaks;
+      // when explicitly restarting from step 0 (preservePhase=false, e.g. switching presets), fire beat 1 immediately.
+      this._lastScheduledAbs = preservePhase
+        ? Math.max(prevLastScheduled, this._playAnchorTime - 0.0005, now - 0.0005)
+        : this._playAnchorTime - 0.0005;
       this._ensureTimer();
       this._tickScheduler();
     } else if (this.state === 'idle' && this.loopDuration > 0) {
@@ -309,6 +313,7 @@ export class Looper {
       this._metroOrigin = now;
       this._metroNextBeatIndex = 1;
     }
+    this._metroLastLoopBeatAbs = -1;
 
     this._emit();
   }
@@ -324,17 +329,40 @@ export class Looper {
     this._emit();
   }
 
+  _cancelMetronomeOutput() {
+    if (this.engine && typeof this.engine.cancelMetronomeClicks === 'function') {
+      this.engine.cancelMetronomeClicks();
+    }
+    if (this._metroVisualTimers && this._metroVisualTimers.size) {
+      for (const tid of this._metroVisualTimers) {
+        window.clearTimeout(tid);
+      }
+      this._metroVisualTimers.clear();
+    }
+  }
+
   toggleMetronome() {
     this.metronomeEnabled = !this.metronomeEnabled;
     if (this.metronomeEnabled) {
-      if (this.state === 'armed' || this.state === 'recording') {
-        this._startStandaloneMetronome(this.state === 'recording' ? this.recordStartTime : null);
+      this._metroLastLoopBeatAbs = -1;
+      if (
+        this.state === 'armed' ||
+        this.state === 'recording' ||
+        (this.state === 'closing' && !this._closingPlaybackArmed)
+      ) {
+        this._startStandaloneMetronome(this.state === 'armed' ? null : this.recordStartTime);
+        if (this.state === 'recording' || this.state === 'closing') {
+          this.recordedWithMetronome = true;
+        }
+      } else if (this.state === 'playing' || this.state === 'overdub') {
+        this._ensureTimer();
+        this._tickScheduler();
       }
     } else {
-      if (this.state === 'idle' || this.state === 'paused') {
-        this._metroRunning = false;
-        this._stopTimerIfIdle();
-      }
+      this._metroRunning = false;
+      this._metroLastLoopBeatAbs = -1;
+      this._cancelMetronomeOutput();
+      this._stopTimerIfIdle();
     }
     this._emit();
   }
@@ -351,6 +379,7 @@ export class Looper {
         this.events = [];
         this.loopDuration = 0;
         this.bpmLocked = false;
+        this.recordedWithMetronome = false;
         this.sectionLoop = null;
         this.currentTakeId = 0;
         this.state = 'armed';
@@ -365,6 +394,7 @@ export class Looper {
         // Cancel arming before any hit was played
         this.state = 'idle';
         this._metroRunning = false;
+        this._cancelMetronomeOutput();
         this._stopTimerIfIdle();
         this._emit();
         break;
@@ -420,6 +450,7 @@ export class Looper {
     if (this.state === 'playing' || this.state === 'overdub') {
       this.state = this.events.length > 0 ? 'paused' : 'idle';
       this._metroRunning = false;
+      this._cancelMetronomeOutput();
       this._stopTimer();
       this._emit();
       return;
@@ -428,6 +459,7 @@ export class Looper {
     if (this.state === 'recording' || this.state === 'closing' || this.state === 'armed') {
       this.state = this.events.length > 0 ? 'paused' : 'idle';
       this._metroRunning = false;
+      this._cancelMetronomeOutput();
       this._stopTimer();
     }
 
@@ -451,6 +483,7 @@ export class Looper {
     if (this.state === 'playing' || this.state === 'overdub') {
       this.state = this.events.length > 0 ? 'paused' : 'idle';
       this._metroRunning = false;
+      this._cancelMetronomeOutput();
       this._stopTimer();
       this._emit();
       return;
@@ -474,6 +507,7 @@ export class Looper {
     if (this.state === 'armed') {
       this.state = 'idle';
       this._metroRunning = false;
+      this._cancelMetronomeOutput();
       this._stopTimer();
       this._emit();
       return;
@@ -483,6 +517,7 @@ export class Looper {
     if (this.state === 'idle') {
       if (this._metroRunning) {
         this._metroRunning = false;
+        this._cancelMetronomeOutput();
         this._stopTimer();
       } else {
         this.metronomeEnabled = true;
@@ -512,6 +547,7 @@ export class Looper {
       // Trigger recording right on the first sound!
       this.state = 'recording';
       this.recordStartTime = now;
+      this.recordedWithMetronome = Boolean(this.metronomeEnabled);
       this.events = [
         {
           id: this._nextEventId++,
@@ -611,11 +647,14 @@ export class Looper {
     this.events = [];
     this.loopDuration = 0;
     this.bpmLocked = false;
+    this.recordedWithMetronome = false;
     this.sectionLoop = null;
     this.currentTakeId = 0;
     this.closingTargetDuration = 0;
     this._closingPlaybackArmed = false;
     this._metroRunning = false;
+    this._metroLastLoopBeatAbs = -1;
+    this._cancelMetronomeOutput();
     this._stopTimer();
     this._emit();
   }
@@ -1013,11 +1052,13 @@ export class Looper {
 
   _scheduleVisualMetronomeTick(audioTime, isDownbeat) {
     const delayMs = Math.max(0, (audioTime - this.engine.currentTime) * 1000);
-    window.setTimeout(() => {
+    const tid = window.setTimeout(() => {
+      this._metroVisualTimers.delete(tid);
       if (this.metronomeEnabled) {
         this.onMetronomeTick(isDownbeat);
       }
     }, delayMs);
+    this._metroVisualTimers.add(tid);
   }
 
   _emit() {

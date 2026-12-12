@@ -163,8 +163,10 @@ input:focus-visible {
   transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 90ms ease;
 }
 
-.nav-btn:hover {
-  color: var(--ink-primary);
+@media (hover: hover) and (pointer: fine) {
+  .nav-btn:hover {
+    color: var(--ink-primary);
+  }
 }
 
 .nav-btn:active,
@@ -340,9 +342,11 @@ input:focus-visible {
   display: inline-flex;
 }
 
-.fx-bypass-btn:hover {
-  color: var(--ink-secondary);
-  border-color: var(--hairline-strong);
+@media (hover: hover) and (pointer: fine) {
+  .fx-bypass-btn:hover {
+    color: var(--ink-secondary);
+    border-color: var(--hairline-strong);
+  }
 }
 
 .fx-bypass-btn:active {
@@ -356,9 +360,11 @@ input:focus-visible {
   box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 20%, transparent);
 }
 
-.fx-bypass-btn.is-bypassed:hover {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 72%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .fx-bypass-btn.is-bypassed:hover {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 72%, transparent);
+  }
 }
 
 /* Preset Picker Trigger */
@@ -386,8 +392,10 @@ input:focus-visible {
   justify-content: space-between;
 }
 
-.preset-trigger:hover {
-  border-color: var(--hairline-strong);
+@media (hover: hover) and (pointer: fine) {
+  .preset-trigger:hover {
+    border-color: var(--hairline-strong);
+  }
 }
 
 .preset-trigger svg {
@@ -448,8 +456,10 @@ input:focus-visible {
   transition: background-color 120ms ease;
 }
 
-.preset-item:hover {
-  background: var(--btn-bg);
+@media (hover: hover) and (pointer: fine) {
+  .preset-item:hover {
+    background: var(--btn-bg);
+  }
 }
 
 .preset-item.is-active {
@@ -481,9 +491,11 @@ input:focus-visible {
   height: 13px;
 }
 
-.preset-item-delete:hover {
-  color: var(--signal-rec);
-  background: rgba(224, 67, 62, 0.12);
+@media (hover: hover) and (pointer: fine) {
+  .preset-item-delete:hover {
+    color: var(--signal-rec);
+    background: rgba(224, 67, 62, 0.12);
+  }
 }
 
 .preset-divider {
@@ -530,10 +542,12 @@ input:focus-visible {
   transition: background-color 140ms ease, color 140ms ease;
 }
 
-.preset-save-btn:hover {
-  background: var(--accent);
-  color: #fff;
-  border-color: transparent;
+@media (hover: hover) and (pointer: fine) {
+  .preset-save-btn:hover {
+    background: var(--accent);
+    color: #fff;
+    border-color: transparent;
+  }
 }
 
 /* Top Right Actions */
@@ -558,9 +572,15 @@ input:focus-visible {
   transition: background-color 140ms ease, color 140ms ease, transform 100ms ease, opacity 140ms ease;
 }
 
-.icon-btn:hover:not(:disabled) {
-  background: var(--btn-bg-hover);
-  color: var(--ink-primary);
+@media (hover: hover) and (pointer: fine) {
+  .icon-btn:not(:disabled):not(.is-accent):hover {
+    background: var(--btn-bg-hover);
+    color: var(--ink-primary);
+  }
+
+  .icon-btn.is-accent:not(:disabled):hover {
+    background: var(--btn-bg-hover);
+  }
 }
 
 .icon-btn:active:not(:disabled) {
@@ -735,8 +755,10 @@ input:focus-visible {
   box-shadow: var(--pad-loaded-shadow);
 }
 
-.pad.is-loaded:hover {
-  border-color: var(--hairline-strong);
+@media (hover: hover) and (pointer: fine) {
+  .pad.is-loaded:hover {
+    border-color: var(--hairline-strong);
+  }
 }
 
 /* Physical Depress State */
@@ -1101,12 +1123,19 @@ input:focus-visible {
   transition: width 160ms var(--ease-snappy), background-color 160ms ease, box-shadow 160ms ease;
 }
 
-.dock-handle:hover .dock-handle-bar,
 .transport-dock.is-holding .dock-handle-bar,
 .transport-dock.is-lifting .dock-handle-bar {
   width: 48px;
   background: var(--accent);
   box-shadow: 0 0 10px var(--accent-glow);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dock-handle:hover .dock-handle-bar {
+    width: 48px;
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--accent-glow);
+  }
 }
 
 /* Minimalist Loop Timeline Ribbon */
@@ -1272,13 +1301,18 @@ input:focus-visible {
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 90ms ease, opacity 140ms ease;
 }
 
-.t-btn:hover:not(:disabled) {
-  background: var(--btn-bg-hover);
-  color: var(--ink-primary);
+@media (hover: hover) and (pointer: fine) {
+  .t-btn:not(:disabled):not(.is-active):not(.is-metro-on):not(.is-quantize-on):hover {
+    background: var(--btn-bg-hover);
+    color: var(--ink-primary);
+  }
 }
 
 .t-btn:active:not(:disabled) {
   transform: scale(0.95);
+}
+
+.t-btn:not(:disabled):not(.is-active):not(.is-metro-on):not(.is-quantize-on):active {
   background: var(--btn-bg-active);
 }
 
@@ -1370,9 +1404,11 @@ input:focus-visible {
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.bpm-step:hover {
-  background: var(--btn-bg);
-  color: var(--ink-primary);
+@media (hover: hover) and (pointer: fine) {
+  .bpm-step:hover {
+    background: var(--btn-bg);
+    color: var(--ink-primary);
+  }
 }
 
 .bpm-step:active {
@@ -1393,9 +1429,14 @@ input:focus-visible {
   transition: background-color 120ms ease;
 }
 
-.bpm-display:hover,
 .bpm-display.is-dragging {
   background: var(--btn-bg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bpm-display:hover {
+    background: var(--btn-bg);
+  }
 }
 
 .bpm-value {
@@ -1531,10 +1572,16 @@ input:focus-visible {
   transition: background-color 140ms ease, border-color 140ms ease;
 }
 
-.editor-name-input:hover,
 .editor-name-input:focus {
   background: var(--bg-well);
   border-color: var(--hairline-strong);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .editor-name-input:hover {
+    background: var(--bg-well);
+    border-color: var(--hairline-strong);
+  }
 }
 
 .editor-name-input::placeholder {
@@ -1566,8 +1613,10 @@ input:focus-visible {
   transition: background-color 140ms ease, border-color 140ms ease, transform 90ms ease;
 }
 
-.pill-btn:hover {
-  background: var(--btn-bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .pill-btn:hover {
+    background: var(--btn-bg-hover);
+  }
 }
 
 .pill-btn:active {
@@ -1616,8 +1665,10 @@ input:focus-visible {
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.sound-trigger:hover {
-  border-color: var(--hairline-strong);
+@media (hover: hover) and (pointer: fine) {
+  .sound-trigger:hover {
+    border-color: var(--hairline-strong);
+  }
 }
 
 .sound-trigger-label {
@@ -1690,8 +1741,10 @@ input:focus-visible {
   transition: background-color 120ms ease;
 }
 
-.sound-item:hover {
-  background: var(--btn-bg);
+@media (hover: hover) and (pointer: fine) {
+  .sound-item:hover {
+    background: var(--btn-bg);
+  }
 }
 
 .sound-item.is-active {
@@ -1723,9 +1776,11 @@ input:focus-visible {
   height: 13px;
 }
 
-.sound-item-delete:hover {
-  color: var(--signal-rec);
-  background: rgba(224, 67, 62, 0.14);
+@media (hover: hover) and (pointer: fine) {
+  .sound-item-delete:hover {
+    color: var(--signal-rec);
+    background: rgba(224, 67, 62, 0.14);
+  }
 }
 
 .sound-empty-msg {
@@ -1769,16 +1824,20 @@ input:focus-visible {
   height: 12px;
 }
 
-.sound-action-btn.is-save:hover:not(:disabled) {
-  background: var(--accent);
-  border-color: transparent;
-  color: #FFFFFF;
+@media (hover: hover) and (pointer: fine) {
+  .sound-action-btn.is-save:hover:not(:disabled) {
+    background: var(--accent);
+    border-color: transparent;
+    color: #FFFFFF;
+  }
 }
 
-.sound-action-btn.is-clear:hover:not(:disabled) {
-  background: rgba(224, 67, 62, 0.16);
-  border-color: rgba(224, 67, 62, 0.35);
-  color: var(--signal-rec);
+@media (hover: hover) and (pointer: fine) {
+  .sound-action-btn.is-clear:hover:not(:disabled) {
+    background: rgba(224, 67, 62, 0.16);
+    border-color: rgba(224, 67, 62, 0.35);
+    color: var(--signal-rec);
+  }
 }
 
 .sound-action-btn:disabled {
@@ -1826,9 +1885,11 @@ input:focus-visible {
   transition: color 150ms ease, background-color 150ms ease;
 }
 
-.waveform-empty:hover {
-  color: var(--ink-primary);
-  background: rgba(255, 255, 255, 0.02);
+@media (hover: hover) and (pointer: fine) {
+  .waveform-empty:hover {
+    color: var(--ink-primary);
+    background: rgba(255, 255, 255, 0.02);
+  }
 }
 
 .waveform-empty svg {
@@ -1984,9 +2045,11 @@ input:focus-visible {
   transition: background-color 130ms ease, color 130ms ease, border-color 130ms ease;
 }
 
-.chip-toggle:hover {
-  color: var(--ink-primary);
-  border-color: var(--hairline-strong);
+@media (hover: hover) and (pointer: fine) {
+  .chip-toggle:hover {
+    color: var(--ink-primary);
+    border-color: var(--hairline-strong);
+  }
 }
 
 .chip-toggle.is-active {
@@ -2049,8 +2112,10 @@ input:focus-visible {
   transition: transform 120ms ease, border-color 120ms ease;
 }
 
-.swatch-btn:hover {
-  transform: scale(1.12);
+@media (hover: hover) and (pointer: fine) {
+  .swatch-btn:hover {
+    transform: scale(1.12);
+  }
 }
 
 .swatch-btn.is-active {
@@ -2426,8 +2491,10 @@ input:focus-visible {
   transition: transform 80ms var(--ease-snappy), border-color 120ms ease, box-shadow 140ms ease;
 }
 
-.synth-play-btn:hover {
-  border-color: var(--hairline-strong);
+@media (hover: hover) and (pointer: fine) {
+  .synth-play-btn:hover {
+    border-color: var(--hairline-strong);
+  }
 }
 
 .synth-play-btn:active,
@@ -2531,8 +2598,10 @@ input:focus-visible {
   cursor: pointer;
 }
 
-.synth-template-select:hover {
-  border-color: var(--hairline-strong);
+@media (hover: hover) and (pointer: fine) {
+  .synth-template-select:hover {
+    border-color: var(--hairline-strong);
+  }
 }
 
 .synth-select-chevron {
@@ -2653,8 +2722,10 @@ input:focus-visible {
   transition: background-color 130ms ease, color 130ms ease;
 }
 
-.osc-wave-btn:hover {
-  color: var(--ink-primary);
+@media (hover: hover) and (pointer: fine) {
+  .osc-wave-btn:hover {
+    color: var(--ink-primary);
+  }
 }
 
 .osc-wave-btn.is-active {
@@ -2803,9 +2874,11 @@ input:focus-visible {
   transition: background-color 140ms ease, border-color 140ms ease, transform 90ms ease;
 }
 
-.save-dest-btn:hover {
-  background: var(--btn-bg-hover);
-  border-color: var(--hairline-strong);
+@media (hover: hover) and (pointer: fine) {
+  .save-dest-btn:hover {
+    background: var(--btn-bg-hover);
+    border-color: var(--hairline-strong);
+  }
 }
 
 .save-dest-btn:active {
@@ -2868,8 +2941,10 @@ input:focus-visible {
   box-shadow: var(--btn-shadow);
 }
 
-.mini-pad:hover {
-  border-color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .mini-pad:hover {
+    border-color: var(--accent);
+  }
 }
 
 .mini-pad:active {
@@ -2968,8 +3043,10 @@ input:focus-visible {
   color: var(--ink-secondary);
 }
 
-.override-btn:hover {
-  color: var(--ink-primary);
+@media (hover: hover) and (pointer: fine) {
+  .override-btn:hover {
+    color: var(--ink-primary);
+  }
 }
 
 .override-btn.is-confirm {
@@ -3290,9 +3367,11 @@ input:focus-visible {
   height: 14px;
 }
 
-.sound-item-publish:hover:not(:disabled) {
-  color: var(--led-sage);
-  background: color-mix(in srgb, var(--led-sage) 16%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .sound-item-publish:hover:not(:disabled) {
+    color: var(--led-sage);
+    background: color-mix(in srgb, var(--led-sage) 16%, transparent);
+  }
 }
 
 .sound-item-publish.is-busy svg {
@@ -3359,9 +3438,11 @@ input:focus-visible {
   background: color-mix(in srgb, var(--led-sage) 10%, var(--btn-bg));
 }
 
-.save-dest-btn.is-public-dest:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--led-sage) 18%, var(--btn-bg-hover));
-  border-color: color-mix(in srgb, var(--led-sage) 55%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .save-dest-btn.is-public-dest:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--led-sage) 18%, var(--btn-bg-hover));
+    border-color: color-mix(in srgb, var(--led-sage) 55%, transparent);
+  }
 }
 
 .save-dest-btn.is-public-dest svg {
@@ -3539,8 +3620,10 @@ input:focus-visible {
   text-decoration: none;
 }
 
-.sync-token-link:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .sync-token-link:hover {
+    text-decoration: underline;
+  }
 }
 
 .sync-input {
@@ -3742,8 +3825,10 @@ input:focus-visible {
   transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
 }
 
-.fx-power-btn:hover {
-  color: var(--ink-primary);
+@media (hover: hover) and (pointer: fine) {
+  .fx-power-btn:hover {
+    color: var(--ink-primary);
+  }
 }
 
 .fx-power-btn.is-on {
@@ -3836,8 +3921,10 @@ input:focus-visible {
   transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
 }
 
-.fx-mode-opt:hover {
-  color: var(--ink-primary);
+@media (hover: hover) and (pointer: fine) {
+  .fx-mode-opt:hover {
+    color: var(--ink-primary);
+  }
 }
 
 .fx-mode-opt.is-active {
@@ -4264,9 +4351,11 @@ input:focus-visible {
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-.cat-chip:hover {
-  color: var(--ink-primary);
-  border-color: var(--hairline-strong);
+@media (hover: hover) and (pointer: fine) {
+  .cat-chip:hover {
+    color: var(--ink-primary);
+    border-color: var(--hairline-strong);
+  }
 }
 
 .cat-chip.is-active {
@@ -4308,9 +4397,14 @@ input:focus-visible {
   transition: border-color 130ms ease;
 }
 
-.cat-select:hover:not(:disabled),
 .cat-select:focus {
   border-color: var(--hairline-strong);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cat-select:hover:not(:disabled) {
+    border-color: var(--hairline-strong);
+  }
 }
 
 .cat-select:disabled {
@@ -4360,9 +4454,11 @@ input:focus-visible {
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
-.preset-update-btn:hover:not(:disabled) {
-  background: var(--btn-bg-hover);
-  border-color: var(--hairline-strong);
+@media (hover: hover) and (pointer: fine) {
+  .preset-update-btn:hover:not(:disabled) {
+    background: var(--btn-bg-hover);
+    border-color: var(--hairline-strong);
+  }
 }
 
 .preset-update-btn.is-dirty {
@@ -4371,10 +4467,12 @@ input:focus-visible {
   color: var(--accent);
 }
 
-.preset-update-btn.is-dirty:hover:not(:disabled) {
-  background: var(--accent);
-  border-color: transparent;
-  color: #FFFFFF;
+@media (hover: hover) and (pointer: fine) {
+  .preset-update-btn.is-dirty:hover:not(:disabled) {
+    background: var(--accent);
+    border-color: transparent;
+    color: #FFFFFF;
+  }
 }
 
 .preset-update-btn:disabled {
@@ -4402,10 +4500,12 @@ input:focus-visible {
   color: var(--ink-primary);
 }
 
-.preset-save-btn.is-public:hover:not(:disabled) {
-  background: var(--led-sage);
-  border-color: transparent;
-  color: #111214;
+@media (hover: hover) and (pointer: fine) {
+  .preset-save-btn.is-public:hover:not(:disabled) {
+    background: var(--led-sage);
+    border-color: transparent;
+    color: #111214;
+  }
 }
 
 .preset-save-btn:disabled {
@@ -4524,8 +4624,10 @@ input:focus-visible {
   transition: background-color 140ms ease;
 }
 
-.seq-collapse-bar:hover {
-  background: color-mix(in srgb, var(--bg-surface) 70%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .seq-collapse-bar:hover {
+    background: color-mix(in srgb, var(--bg-surface) 70%, transparent);
+  }
 }
 
 .seq-collapse-bar:active {
@@ -4540,11 +4642,18 @@ input:focus-visible {
   transition: width 150ms var(--ease-snappy), background-color 150ms ease, box-shadow 150ms ease;
 }
 
-.seq-collapse-bar:hover .seq-collapse-pill,
 .seq-collapse-bar:active .seq-collapse-pill {
   width: 48px;
   background: var(--accent);
   box-shadow: 0 0 10px var(--accent-glow);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .seq-collapse-bar:hover .seq-collapse-pill {
+    width: 48px;
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--accent-glow);
+  }
 }
 
 .seq-collapse-hint {
@@ -4556,8 +4665,10 @@ input:focus-visible {
   transition: color 140ms ease;
 }
 
-.seq-collapse-bar:hover .seq-collapse-hint {
-  color: var(--ink-secondary);
+@media (hover: hover) and (pointer: fine) {
+  .seq-collapse-bar:hover .seq-collapse-hint {
+    color: var(--ink-secondary);
+  }
 }
 
 /* Top Groovebox Transport & Pattern Toolbar */
@@ -4709,8 +4820,10 @@ input:focus-visible {
   transition: background-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
 }
 
-.seq-slot-btn:hover {
-  color: var(--ink-secondary);
+@media (hover: hover) and (pointer: fine) {
+  .seq-slot-btn:hover {
+    color: var(--ink-secondary);
+  }
 }
 
 .seq-slot-btn.is-active {
@@ -4760,8 +4873,10 @@ input:focus-visible {
   transition: background-color 110ms ease, color 110ms ease;
 }
 
-.seq-copy-btn:hover {
-  color: var(--ink-secondary);
+@media (hover: hover) and (pointer: fine) {
+  .seq-copy-btn:hover {
+    color: var(--ink-secondary);
+  }
 }
 
 .seq-copy-btn.is-active {
@@ -4783,8 +4898,10 @@ input:focus-visible {
   transition: background-color 110ms ease, color 110ms ease;
 }
 
-.seq-bars-btn:hover {
-  color: var(--ink-secondary);
+@media (hover: hover) and (pointer: fine) {
+  .seq-bars-btn:hover {
+    color: var(--ink-secondary);
+  }
 }
 
 .seq-bars-btn.is-active {
@@ -4858,9 +4975,11 @@ input:focus-visible {
   height: 14px;
 }
 
-.seq-util-btn:hover:not(:disabled) {
-  background: var(--btn-bg-hover);
-  color: var(--ink-primary);
+@media (hover: hover) and (pointer: fine) {
+  .seq-util-btn:not(:disabled):not(.is-active):hover {
+    background: var(--btn-bg-hover);
+    color: var(--ink-primary);
+  }
 }
 
 .seq-util-btn:active:not(:disabled) {
@@ -4873,9 +4992,11 @@ input:focus-visible {
   color: var(--accent);
 }
 
-.seq-util-btn.is-danger:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--signal-rec) 55%, transparent);
-  color: var(--signal-rec);
+@media (hover: hover) and (pointer: fine) {
+  .seq-util-btn.is-danger:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--signal-rec) 55%, transparent);
+    color: var(--signal-rec);
+  }
 }
 
 .seq-util-btn:disabled {
@@ -4973,9 +5094,11 @@ input:focus-visible {
   transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease, transform 90ms ease;
 }
 
-.seq-page-btn:hover,
-.seq-follow-btn:hover {
-  color: var(--ink-secondary);
+@media (hover: hover) and (pointer: fine) {
+  .seq-page-btn:hover,
+  .seq-follow-btn:hover {
+    color: var(--ink-secondary);
+  }
 }
 
 .seq-page-btn.is-holding {
@@ -5169,8 +5292,10 @@ input:focus-visible {
   transition: background-color 110ms ease;
 }
 
-.seq-track-id:hover {
-  background: color-mix(in srgb, var(--bg-elevated) 65%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .seq-track-id:hover {
+    background: color-mix(in srgb, var(--bg-elevated) 65%, transparent);
+  }
 }
 
 .seq-track-id.is-holding {
@@ -5226,8 +5351,10 @@ input:focus-visible {
   transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease;
 }
 
-.seq-ms-btn:hover {
-  color: var(--ink-secondary);
+@media (hover: hover) and (pointer: fine) {
+  .seq-ms-btn:hover {
+    color: var(--ink-secondary);
+  }
 }
 
 .seq-ms-btn.is-mute.is-on {
@@ -5435,8 +5562,10 @@ input:focus-visible {
   transition: background-color 110ms ease, color 110ms ease;
 }
 
-.seq-param-tab:hover {
-  color: var(--ink-secondary);
+@media (hover: hover) and (pointer: fine) {
+  .seq-param-tab:hover {
+    color: var(--ink-secondary);
+  }
 }
 
 .seq-param-tab.is-active {
@@ -5479,18 +5608,22 @@ input:focus-visible {
   transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease, transform 80ms ease;
 }
 
-.seq-mini-btn:hover {
-  background: var(--btn-bg-hover);
-  color: var(--ink-primary);
+@media (hover: hover) and (pointer: fine) {
+  .seq-mini-btn:hover {
+    background: var(--btn-bg-hover);
+    color: var(--ink-primary);
+  }
 }
 
 .seq-mini-btn:active {
   transform: scale(0.94);
 }
 
-.seq-mini-btn.is-danger:hover {
-  border-color: color-mix(in srgb, var(--signal-rec) 55%, transparent);
-  color: var(--signal-rec);
+@media (hover: hover) and (pointer: fine) {
+  .seq-mini-btn.is-danger:hover {
+    border-color: color-mix(in srgb, var(--signal-rec) 55%, transparent);
+    color: var(--signal-rec);
+  }
 }
 
 /* Aligned Parameter Bars Area */
@@ -5952,9 +6085,11 @@ input:focus-visible {
   height: 15px;
 }
 
-.settings-back-btn:hover {
-  background: var(--btn-bg-hover);
-  color: var(--ink-primary);
+@media (hover: hover) and (pointer: fine) {
+  .settings-back-btn:hover {
+    background: var(--btn-bg-hover);
+    color: var(--ink-primary);
+  }
 }
 
 .settings-back-btn:active {
@@ -5991,11 +6126,13 @@ input:focus-visible {
   transition: transform 100ms var(--ease-snappy), filter 130ms ease, box-shadow 150ms ease;
 }
 
-.settings-help-btn:hover {
-  filter: brightness(1.04);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.55),
-    0 8px 22px rgba(234, 179, 8, 0.36);
+@media (hover: hover) and (pointer: fine) {
+  .settings-help-btn:hover {
+    filter: brightness(1.04);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.55),
+      0 8px 22px rgba(234, 179, 8, 0.36);
+  }
 }
 
 .settings-help-btn:active {
@@ -6111,8 +6248,10 @@ input:focus-visible {
   transition: background-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
 }
 
-.settings-seg-btn:hover {
-  color: var(--ink-secondary);
+@media (hover: hover) and (pointer: fine) {
+  .settings-seg-btn:hover {
+    color: var(--ink-secondary);
+  }
 }
 
 .settings-seg-btn.is-active {
@@ -6190,8 +6329,10 @@ input:focus-visible {
   height: 14px;
 }
 
-.settings-action-btn:hover:not(:disabled) {
-  background: var(--btn-bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .settings-action-btn:hover:not(:disabled) {
+    background: var(--btn-bg-hover);
+  }
 }
 
 .settings-action-btn:active:not(:disabled) {

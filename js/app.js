@@ -42,6 +42,9 @@ import {
   importLooperEventsToPattern,
   mergeLiveEventsIntoPattern,
   patternHasSteps,
+  sequencerHasAnySteps,
+  serializeSequencerState,
+  swapSequencerPads,
 } from './state/sequencer.js';
 import {
   deleteSampleBlob,
@@ -101,6 +104,7 @@ class QuickDrumApp {
     this._sampleHashCache = new Map(); // sampleId -> sha256 hex
     this._padElements = [];
     this._hitTimers = new Map();
+    this._metroFlashTimer = null;
     this._statusTimer = null;
     this._tapTimes = [];
     this._isExporting = false;
@@ -854,10 +858,16 @@ class QuickDrumApp {
         this.pads[hoveredIdx] = { ...movedPad, index: hoveredIdx };
         this.pads[originIdx] = { ...displacedPad, index: originIdx };
 
-        // Keep any recorded loop events locked to the moved sounds
+        // Keep any recorded loop events & sequencer tracks locked to the moved sounds
         for (const ev of this.looper.events) {
           if (ev.padIndex === originIdx) ev.padIndex = hoveredIdx;
           else if (ev.padIndex === hoveredIdx) ev.padIndex = originIdx;
+        }
+        if (this.seqState) {
+          swapSequencerPads(this.seqState, originIdx, hoveredIdx);
+          this.looper.setTrackMix(this.seqState.muted, this.seqState.soloed);
+          if (this.seqView) this.seqView.setState(this.seqState);
+          this._persistSequencerState({ markDirty: true, immediate: true });
         }
 
         // Reset transforms without transition flicker while DOM labels swap atomically
@@ -2086,8 +2096,8 @@ class QuickDrumApp {
         await this.engine.unlock();
         this._toggleSequencerPlayback(startRatio);
       },
-      onToggleMetronome: async () => {
-        await this.engine.unlock();
+      onToggleMetronome: () => {
+        this.engine.unlock();
         this.looper.toggleMetronome();
       },
       onSetBpm: (bpm) => {
@@ -2143,31 +2153,65 @@ class QuickDrumApp {
     if (this.timeline) this.timeline.draw();
   }
 
+  _flushLiveOverdubIntoSequencer() {
+    if (!this.seqState || !this.looper.bpmLocked || this.looper.loopDuration <= 0) return false;
+    const liveEvents = this.looper.events
+      .filter((ev) => ev && ev.source !== 'seq')
+      .map((ev) => ({
+        ...ev,
+        rawTime: this.looper.quantize ? this.looper.getEventOffset(ev) : ev.rawTime,
+      }));
+    if (!liveEvents.length) return false;
+    const activePat = getActivePattern(this.seqState);
+    mergeLiveEventsIntoPattern(activePat, liveEvents, this.looper.loopDuration);
+    if (this.seqView) this.seqView.setState(this.seqState);
+    this._syncSequencerToLooper({ preservePhase: true });
+    return true;
+  }
+
   _openSequencerFromTimeline() {
     this.engine.unlock();
     const liveEvents = this.looper.events.filter((ev) => ev && ev.source !== 'seq');
 
     if (liveEvents.length > 0 && this.looper.loopDuration > 0) {
+      const effectiveLiveEvents = liveEvents.map((ev) => ({
+        ...ev,
+        rawTime: this.looper.quantize ? this.looper.getEventOffset(ev) : ev.rawTime,
+      }));
+
       if (this.looper.bpmLocked) {
         // Losslessly fold newly overdubbed live hits into current sequencer groove
         const activePat = getActivePattern(this.seqState);
-        mergeLiveEventsIntoPattern(activePat, liveEvents, this.looper.loopDuration);
+        mergeLiveEventsIntoPattern(activePat, effectiveLiveEvents, this.looper.loopDuration);
         if (this.seqView) this.seqView.setState(this.seqState);
         this._syncSequencerToLooper({ preservePhase: true });
-        this._persistSequencerState({ immediate: true });
+        this._persistSequencerState({ markDirty: true, immediate: true });
         this._showStatus('MERGED');
       } else {
-        // Fresh live pad recording -> import with exact velocity & micro-timing pocket
-        const imported = importLooperEventsToPattern(
-          this.looper.events,
+        // Fresh live pad recording -> detect exact tempo, bar count, swing, & lossless micro-timing pocket
+        const effectiveAllEvents = this.looper.events.map((ev) => ({
+          ...ev,
+          rawTime: this.looper.quantize ? this.looper.getEventOffset(ev) : ev.rawTime,
+        }));
+        const importedResult = importLooperEventsToPattern(
+          effectiveAllEvents,
           this.looper.loopDuration,
           this.looper.bpm,
-          { id: this.seqState.activeSlot, syncMode: this.looper.syncMode }
+          {
+            id: this.seqState.activeSlot,
+            syncMode: this.looper.syncMode,
+            usedMetronome: this.looper.recordedWithMetronome,
+            quantized: this.looper.quantize,
+          }
         );
-        this.seqState.patterns[this.seqState.activeSlot] = imported;
+        if (importedResult.bpm && importedResult.bpm !== this.looper.bpm) {
+          this.looper.setBpm(importedResult.bpm);
+          this._persistWorkingKit(true, { immediate: true });
+        }
+        this.seqState.patterns[this.seqState.activeSlot] = importedResult.pattern;
         if (this.seqView) this.seqView.setState(this.seqState);
         this._syncSequencerToLooper({ preservePhase: true });
-        this._persistSequencerState({ immediate: true });
+        this._persistSequencerState({ markDirty: true, immediate: true });
         this._showStatus('IMPORTED');
       }
     } else {
@@ -2383,6 +2427,13 @@ class QuickDrumApp {
     // Metronome, Mode, Quantize, BPM
     this.metroBtn.classList.toggle('is-metro-on', st.metronomeEnabled);
     this.metroBtn.setAttribute('aria-pressed', String(st.metronomeEnabled));
+    if (!st.metronomeEnabled) {
+      if (this._metroFlashTimer) {
+        window.clearTimeout(this._metroFlashTimer);
+        this._metroFlashTimer = null;
+      }
+      this.metroBtn.classList.remove('is-metro-tick');
+    }
 
     this.modeFreeBtn.classList.toggle('is-active', st.syncMode === 'free');
     this.modeSyncBtn.classList.toggle('is-active', st.syncMode === 'sync');
@@ -2403,8 +2454,13 @@ class QuickDrumApp {
   }
 
   _flashMetronome() {
+    if (!this.looper.metronomeEnabled) return;
     this.metroBtn.classList.add('is-metro-tick');
-    window.setTimeout(() => this.metroBtn.classList.remove('is-metro-tick'), 90);
+    if (this._metroFlashTimer) window.clearTimeout(this._metroFlashTimer);
+    this._metroFlashTimer = window.setTimeout(() => {
+      this._metroFlashTimer = null;
+      this.metroBtn.classList.remove('is-metro-tick');
+    }, 90);
     if (this.seqView) {
       this.seqView.flashMetronome();
     }
@@ -2423,6 +2479,7 @@ class QuickDrumApp {
       origin: 'local',
       builtin: false,
       masterFx: cloneMasterFx(p.masterFx),
+      sequencer: cloneSequencerState(p.sequencer),
     }));
 
     const cachedPublicPresets = await loadMeta('cachedPublicPresets');
@@ -2434,6 +2491,7 @@ class QuickDrumApp {
         origin: 'github',
         builtin: false,
         masterFx: cloneMasterFx(p.masterFx),
+        sequencer: cloneSequencerState(p.sequencer),
       }));
     }
 
@@ -2482,6 +2540,10 @@ class QuickDrumApp {
       this.engine.setMasterFx(this.masterFxState, true);
       if (this.fxView) this.fxView.setState(this.masterFxState);
       this._updateFxNavIndicator();
+      this.seqState = createDefaultSequencerState();
+      this.looper.setTrackMix(this.seqState.muted, this.seqState.soloed);
+      if (this.seqView) this.seqView.setState(this.seqState, { clearUndo: true });
+      this.looper.clear();
       this.looper.setBpm(116);
       this._renderPads();
       migratedLegacyKit = true;
@@ -2501,22 +2563,23 @@ class QuickDrumApp {
         await this._decodeCustomPadSamples(this.pads);
         this._renderPads();
       }
+
+      const savedSeq = await loadMeta('workingSeq');
+      if (savedSeq && typeof savedSeq === 'object') {
+        this.seqState = cloneSequencerState(savedSeq);
+        this.looper.setTrackMix(this.seqState.muted, this.seqState.soloed);
+        if (this.seqView) {
+          this.seqView.setState(this.seqState, { clearUndo: true });
+        }
+        const pat = getActivePattern(this.seqState);
+        if (patternHasSteps(pat)) {
+          this._syncSequencerToLooper({ preservePhase: false });
+        }
+      }
     }
 
-    const savedSeq = await loadMeta('workingSeq');
-    if (savedSeq && typeof savedSeq === 'object') {
-      this.seqState = cloneSequencerState(savedSeq);
-      this.looper.setTrackMix(this.seqState.muted, this.seqState.soloed);
-      if (this.seqView) {
-        this.seqView.setState(this.seqState, { clearUndo: true });
-      }
-      const pat = getActivePattern(this.seqState);
-      if (patternHasSteps(pat)) {
-        this._syncSequencerToLooper({ preservePhase: false });
-      }
-    }
-
-    const allEmpty = this.pads.every((p) => p.sourceType === 'empty');
+    const allEmpty =
+      this.pads.every((p) => p.sourceType === 'empty') && !sequencerHasAnySteps(this.seqState);
     const isDirty =
       !savedPresetExists || (this.activePresetId === 'init' && allEmpty)
         ? false
@@ -2526,6 +2589,7 @@ class QuickDrumApp {
       this._persistWorkingKit(isDirty, { immediate: true });
       if (!savedPresetExists) {
         this._persistMasterFx({ markDirty: false, immediate: true });
+        this._persistSequencerState({ markDirty: false, immediate: true });
       }
     }
     this._renderPresetMenu();
@@ -2735,9 +2799,11 @@ class QuickDrumApp {
     }
     this._seqSavePending = false;
     saveMeta('workingSeq', this.seqState);
+    saveMeta('workingKitDirty', this._presetDirty);
   }
 
-  _persistSequencerState({ immediate = false } = {}) {
+  _persistSequencerState({ markDirty = true, immediate = false } = {}) {
+    if (markDirty) this._setPresetDirty(true);
     if (immediate) {
       this._writeSequencerNow();
       return;
@@ -2994,14 +3060,20 @@ class QuickDrumApp {
     this.engine.setMasterFx(this.masterFxState, true);
     if (this.fxView) this.fxView.setState(this.masterFxState);
     this._updateFxNavIndicator();
-    if (this.looper.state === 'idle') {
-      this.looper.setBpm(116);
-    }
+
+    this.seqState = createDefaultSequencerState();
+    this.looper.setTrackMix(this.seqState.muted, this.seqState.soloed);
+    if (this.seqView) this.seqView.setState(this.seqState, { clearUndo: true });
+    this.looper.clear();
+    this.looper.setBpm(116);
+
     this._setPresetDirty(false);
     this._renderPads();
     this._renderPresetMenu();
     this._persistWorkingKit(false, { immediate: true });
     this._persistMasterFx({ markDirty: false, immediate: true });
+    this._persistSequencerState({ markDirty: false, immediate: true });
+    if (this.timeline) this.timeline.draw();
     if (this.editor.isOpen) {
       this.editor.refresh();
     }
@@ -3033,8 +3105,39 @@ class QuickDrumApp {
     if (this.fxView) this.fxView.setState(this.masterFxState);
     this._updateFxNavIndicator();
 
-    if (preset.bpm && this.looper.state === 'idle') {
+    this.seqState = cloneSequencerState(preset.sequencer);
+    this.looper.setTrackMix(this.seqState.muted, this.seqState.soloed);
+    if (this.seqView) {
+      this.seqView.setState(this.seqState, { clearUndo: true });
+    }
+    const activePat = getActivePattern(this.seqState);
+    const hasSeqSteps = patternHasSteps(activePat);
+    const wasSequencerDriven = this.looper.bpmLocked;
+
+    if (
+      preset.bpm &&
+      (preset.id === 'init' ||
+        hasSeqSteps ||
+        wasSequencerDriven ||
+        this.looper.state === 'idle' ||
+        this.looper.state === 'paused')
+    ) {
       this.looper.setBpm(preset.bpm);
+    }
+
+    if (hasSeqSteps) {
+      if (
+        this.looper.state === 'armed' ||
+        this.looper.state === 'recording' ||
+        this.looper.state === 'closing'
+      ) {
+        this.looper.clear();
+      } else if (this.looper.state === 'overdub') {
+        this.looper.state = 'playing';
+      }
+      this._syncSequencerToLooper({ preservePhase: false });
+    } else if (preset.id === 'init' || wasSequencerDriven) {
+      this.looper.clear();
     }
 
     this._setPresetDirty(false);
@@ -3042,6 +3145,8 @@ class QuickDrumApp {
     this._renderPresetMenu();
     this._persistWorkingKit(false, { immediate: true });
     this._persistMasterFx({ markDirty: false, immediate: true });
+    this._persistSequencerState({ markDirty: false, immediate: true });
+    if (this.timeline) this.timeline.draw();
     this._closePresetPopover();
 
     if (this.editor.isOpen) {
@@ -3054,6 +3159,7 @@ class QuickDrumApp {
     if (this._presetBusy) return;
     const active = this._getAllPresets().find((p) => p.id === this.activePresetId);
     if (!active || active.id === 'init') return;
+    this._flushLiveOverdubIntoSequencer();
     this._flushPendingSaves();
 
     const category = normalizePresetCategory(this.presetUpdateCat.value);
@@ -3084,12 +3190,14 @@ class QuickDrumApp {
           bpm: this.looper.bpm,
           pads: publicPads,
           masterFx: cloneMasterFx(this.masterFxState),
+          sequencer: serializeSequencerState(this.seqState),
         });
         this.publicPresets = this.publicPresets.map((p) => (p.id === updated.id ? updated : p));
         await saveMeta('cachedPublicPresets', this.publicPresets);
         this._setPresetDirty(false);
         this._persistWorkingKit(false, { immediate: true });
         this._persistMasterFx({ markDirty: false, immediate: true });
+        this._persistSequencerState({ markDirty: false, immediate: true });
         this._closePresetPopover();
         this._showStatus('UPDATED');
         updatedOk = true;
@@ -3117,6 +3225,7 @@ class QuickDrumApp {
       bpm: this.looper.bpm,
       pads: clonePads(this.pads),
       masterFx: cloneMasterFx(this.masterFxState),
+      sequencer: cloneSequencerState(this.seqState),
       createdAt: active.createdAt || Date.now(),
       updatedAt: Date.now(),
     };
@@ -3130,6 +3239,7 @@ class QuickDrumApp {
     this._renderPresetMenu();
     this._persistWorkingKit(false, { immediate: true });
     this._persistMasterFx({ markDirty: false, immediate: true });
+    this._persistSequencerState({ markDirty: false, immediate: true });
     this._closePresetPopover();
     this._showStatus('SAVED');
   }
@@ -3145,6 +3255,7 @@ class QuickDrumApp {
       this._showStatus('RESERVED');
       return;
     }
+    this._flushLiveOverdubIntoSequencer();
     this._flushPendingSaves();
 
     const category = normalizePresetCategory(this.presetSaveCat.value);
@@ -3162,6 +3273,7 @@ class QuickDrumApp {
       bpm: this.looper.bpm,
       pads: clonePads(this.pads),
       masterFx: cloneMasterFx(this.masterFxState),
+      sequencer: cloneSequencerState(this.seqState),
       createdAt: existing ? existing.createdAt : Date.now(),
       updatedAt: Date.now(),
     };
@@ -3179,6 +3291,7 @@ class QuickDrumApp {
     this._renderPresetMenu();
     this._persistWorkingKit(false, { immediate: true });
     this._persistMasterFx({ markDirty: false, immediate: true });
+    this._persistSequencerState({ markDirty: false, immediate: true });
     this._closePresetPopover();
     this._showStatus('SAVED');
   }
@@ -3205,6 +3318,7 @@ class QuickDrumApp {
       });
       return;
     }
+    this._flushLiveOverdubIntoSequencer();
     this._flushPendingSaves();
 
     const category = normalizePresetCategory(this.presetSaveCat.value);
@@ -3226,6 +3340,7 @@ class QuickDrumApp {
         bpm: this.looper.bpm,
         pads: publicPads,
         masterFx: cloneMasterFx(this.masterFxState),
+        sequencer: serializeSequencerState(this.seqState),
       });
 
       this.publicPresets = [
@@ -3239,6 +3354,7 @@ class QuickDrumApp {
       this._setPresetDirty(false);
       this._persistWorkingKit(false, { immediate: true });
       this._persistMasterFx({ markDirty: false, immediate: true });
+      this._persistSequencerState({ markDirty: false, immediate: true });
       this._closePresetPopover();
       this._showStatus('PUBLISHED');
       publishedOk = true;
@@ -3280,6 +3396,7 @@ class QuickDrumApp {
         bpm: preset.bpm || 116,
         pads: publicPads,
         masterFx: cloneMasterFx(preset.masterFx),
+        sequencer: serializeSequencerState(preset.sequencer),
       });
 
       await deleteUserPreset(preset.id);
@@ -3572,9 +3689,11 @@ class QuickDrumApp {
     this.clearBtn.addEventListener('click', () => {
       this.looper.clear();
       if (this.seqState) {
-        clearPattern(getActivePattern(this.seqState));
+        const activePat = getActivePattern(this.seqState);
+        const hadSeqSteps = patternHasSteps(activePat);
+        clearPattern(activePat);
         if (this.seqView) this.seqView.setState(this.seqState);
-        this._persistSequencerState({ immediate: true });
+        this._persistSequencerState({ markDirty: hadSeqSteps, immediate: true });
       }
       this.timeline.draw();
     });
@@ -3582,8 +3701,8 @@ class QuickDrumApp {
     // Hold or swipe up on timeline/transport dock to open the Beat Maker Sequencer
     this._bindTimelineToSequencerGesture();
 
-    this.metroBtn.addEventListener('click', async () => {
-      await this.engine.unlock();
+    this.metroBtn.addEventListener('click', () => {
+      this.engine.unlock();
       this.looper.toggleMetronome();
     });
 

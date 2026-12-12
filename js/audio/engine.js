@@ -338,6 +338,9 @@ export class AudioEngine {
     this.echoInput = null;
     this.echoDelayNode = null;
     this.limiter = null;
+    this.metronomeGain = null;
+    this.metronomeVolume = 1;
+    this._metroVoices = new Set();
     this.bpm = 116;
     this.chokeRegistry = new Map();
     this._unlocked = false;
@@ -356,6 +359,11 @@ export class AudioEngine {
     this.limiter.attack.value = 0.002;
     this.limiter.release.value = 0.085;
     this.limiter.connect(this.ctx.destination);
+
+    // Dedicated Metronome Gain bus (bypasses Master FX & WAV export, allows clean instant mute)
+    this.metronomeGain = this.ctx.createGain();
+    this.metronomeGain.gain.value = 1.0;
+    this.metronomeGain.connect(this.limiter);
 
     // 4-Stage Studio Master FX Bus Rack (4-Band EQ -> Compressor -> Tape -> Hi-Fi Reverb)
     this.masterFx = new MasterFxRack(this.ctx);
@@ -403,15 +411,26 @@ export class AudioEngine {
 
   async unlock() {
     const ctx = this.ensureContext();
-    if (ctx.state === 'suspended') {
+    // Handle both standard 'suspended' and iOS Safari 'interrupted' states without hanging
+    if (ctx.state !== 'running' && ctx.state !== 'closed') {
       try {
-        await ctx.resume();
+        const resumePromise = ctx.resume();
+        if (resumePromise && typeof resumePromise.then === 'function') {
+          let tid = null;
+          await Promise.race([
+            resumePromise.catch(() => {}),
+            new Promise((resolve) => {
+              tid = window.setTimeout(resolve, 150);
+            }),
+          ]);
+          if (tid !== null) window.clearTimeout(tid);
+        }
       } catch (_) {
         // Will resume on next gesture
       }
     }
     if (!this._unlocked && ctx.state === 'running') {
-      // Short silent buffer reliably activates iPadOS Safari audio hardware
+      // Short silent buffer reliably activates iPadOS / iOS Safari audio hardware
       const silent = ctx.createBuffer(1, 1, ctx.sampleRate);
       const src = ctx.createBufferSource();
       src.buffer = silent;
@@ -440,7 +459,7 @@ export class AudioEngine {
 
   triggerPad(pad, buffer, time = null, velocity = 1, overrides = null) {
     const ctx = this.ensureContext();
-    if (ctx.state === 'suspended') {
+    if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
       ctx.resume().catch(() => {});
     }
     const when = time !== null ? time : ctx.currentTime;
@@ -465,8 +484,25 @@ export class AudioEngine {
     this.metronomeVolume = Math.max(0.2, Math.min(1.6, Number(mult) || 1));
   }
 
+  cancelMetronomeClicks() {
+    if (!this._metroVoices.size) return;
+    for (const voice of this._metroVoices) {
+      try {
+        voice.osc.onended = null;
+        voice.osc.stop();
+      } catch (_) {}
+      try {
+        voice.gain.disconnect();
+      } catch (_) {}
+    }
+    this._metroVoices.clear();
+  }
+
   scheduleMetronomeClick(time, isDownbeat) {
     const ctx = this.ensureContext();
+    if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+      ctx.resume().catch(() => {});
+    }
     const when = Math.max(time, ctx.currentTime);
 
     const osc = ctx.createOscillator();
@@ -484,7 +520,17 @@ export class AudioEngine {
     gain.gain.linearRampToValueAtTime(0, when + 0.028);
 
     osc.connect(gain);
-    gain.connect(this.limiter);
+    gain.connect(this.metronomeGain || this.limiter);
+
+    const voice = { osc, gain };
+    this._metroVoices.add(voice);
+    osc.onended = () => {
+      this._metroVoices.delete(voice);
+      try {
+        gain.disconnect();
+      } catch (_) {}
+    };
+
     osc.start(when);
     osc.stop(when + 0.032);
   }

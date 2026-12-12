@@ -2,13 +2,15 @@
  * Quick Drum — Hardware Groovebox Beat Sequencer State & Compiler
  *
  * Pure state, pattern manipulation, MPC swing math, micro-timing nudge,
- * ratchet/roll subdivision, per-step parameter locks (VEL, NUDGE, ROLL, PITCH, PROB, FILT),
- * and bi-directional conversion with the real-time Looper.
+ * ratchet/roll subdivision, lossless multi-hit subHits, per-step parameter locks
+ * (VEL, NUDGE, ROLL, PITCH, PROB, FILT), compact preset serialization,
+ * and high-fidelity bi-directional conversion with the real-time Looper.
  */
 
 export const MAX_BARS = 4;
 export const STEPS_PER_BAR = 16;
 export const MAX_STEPS = MAX_BARS * STEPS_PER_BAR; // 64
+export const MAX_NUDGE = 0.75; // ±75% of a 16th step for expressive micro-timing & collision-free freeform import
 export const PATTERN_SLOTS = ['A', 'B', 'C', 'D'];
 export const ROLL_OPTIONS = [1, 2, 3, 4, 6];
 
@@ -22,6 +24,11 @@ function clamp(v, min, max, fallback) {
   return Math.max(min, Math.min(max, n));
 }
 
+function roundTo(v, decimals = 4) {
+  const factor = Math.pow(10, decimals);
+  return Math.round(v * factor) / factor;
+}
+
 function normalizeRoll(val) {
   const n = Math.round(Number(val) || 1);
   if (ROLL_OPTIONS.includes(n)) return n;
@@ -32,20 +39,45 @@ function normalizeRoll(val) {
   return 1;
 }
 
+function normalizeSubHits(subHits) {
+  if (!Array.isArray(subHits) || subHits.length < 2) return null;
+  const cleaned = subHits
+    .slice(0, 8)
+    .map((sh) => {
+      if (Array.isArray(sh)) {
+        return {
+          dt: roundTo(clamp(sh[0] ?? 0, -MAX_NUDGE, 2.0, 0), 4),
+          velRatio: roundTo(clamp(sh[1] ?? 1, 0.1, 1.25, 1), 3),
+        };
+      }
+      return {
+        dt: roundTo(clamp(sh?.dt ?? 0, -MAX_NUDGE, 2.0, 0), 4),
+        velRatio: roundTo(clamp(sh?.velRatio ?? sh?.vr ?? 1, 0.1, 1.25, 1), 3),
+      };
+    })
+    .sort((a, b) => a.dt - b.dt);
+  return cleaned.length >= 2 ? cleaned : null;
+}
+
 export function createDefaultStep(overrides = {}) {
-  return {
+  const step = {
     active: true,
-    vel: clamp(overrides.vel ?? 0.86, 0.1, 1.0, 0.86),
-    nudge: clamp(overrides.nudge ?? 0, -0.48, 0.48, 0),
+    vel: roundTo(clamp(overrides.vel ?? 0.86, 0.1, 1.0, 0.86), 3),
+    nudge: roundTo(clamp(overrides.nudge ?? 0, -MAX_NUDGE, MAX_NUDGE, 0), 4),
     roll: normalizeRoll(overrides.roll ?? 1),
     pitch: Math.round(clamp(overrides.pitch ?? 0, -12, 12, 0)),
-    prob: clamp(overrides.prob ?? 1, 0.1, 1.0, 1),
-    filter: clamp(overrides.filter ?? 0, -1, 1, 0),
+    prob: roundTo(clamp(overrides.prob ?? 1, 0.1, 1.0, 1), 3),
+    filter: roundTo(clamp(overrides.filter ?? 0, -1, 1, 0), 3),
   };
+  const subHits = normalizeSubHits(overrides.subHits);
+  if (subHits) {
+    step.subHits = subHits;
+  }
+  return step;
 }
 
 export function cloneStep(step) {
-  if (!step || !step.active) return null;
+  if (!step || step.active === false) return null;
   return createDefaultStep(step);
 }
 
@@ -65,15 +97,34 @@ export function clonePattern(pat, fallbackId = 'A') {
   const base = createEmptyPattern(pat?.id || fallbackId, pat?.bars || 1);
   if (!pat || typeof pat !== 'object') return base;
   base.swing = Math.round(clamp(pat.swing ?? 50, 50, 75, 50) * 100) / 100;
+
   if (Array.isArray(pat.tracks)) {
     for (let t = 0; t < 9; t++) {
       const srcTrack = pat.tracks[t];
       if (!srcTrack || !Array.isArray(srcTrack.steps)) continue;
       for (let s = 0; s < MAX_STEPS; s++) {
-        base.tracks[t].steps[s] = cloneStep(srcTrack.steps[s]);
+        const rawStep = srcTrack.steps[s];
+        if (rawStep && rawStep.active !== false) {
+          base.tracks[t].steps[s] = cloneStep(rawStep);
+        }
+      }
+    }
+  } else if (pat.tracks && typeof pat.tracks === 'object') {
+    // Compact sparse preset format: tracks: { "6": { "0": { vel, nudge, ... } } }
+    for (const [trackKey, stepMap] of Object.entries(pat.tracks)) {
+      const t = Number(trackKey);
+      if (!Number.isInteger(t) || t < 0 || t >= 9 || !stepMap || typeof stepMap !== 'object') {
+        continue;
+      }
+      for (const [stepKey, rawStep] of Object.entries(stepMap)) {
+        const s = Number(stepKey);
+        if (!Number.isInteger(s) || s < 0 || s >= MAX_STEPS || !rawStep) continue;
+        if (rawStep.active === false) continue;
+        base.tracks[t].steps[s] = cloneStep(rawStep);
       }
     }
   }
+
   return base;
 }
 
@@ -90,6 +141,21 @@ export function createDefaultSequencerState() {
   };
 }
 
+function hydrateMixFlags(arr) {
+  const flags = Array.from({ length: 9 }, () => false);
+  if (!Array.isArray(arr)) return flags;
+  if (arr.some((v) => typeof v === 'number')) {
+    for (const idx of arr) {
+      if (Number.isInteger(idx) && idx >= 0 && idx < 9) flags[idx] = true;
+    }
+    return flags;
+  }
+  for (let i = 0; i < 9; i++) {
+    flags[i] = Boolean(arr[i]);
+  }
+  return flags;
+}
+
 export function cloneSequencerState(src) {
   const def = createDefaultSequencerState();
   if (!src || typeof src !== 'object') return def;
@@ -100,8 +166,8 @@ export function cloneSequencerState(src) {
     patterns[slot] = clonePattern(src.patterns?.[slot], slot);
   }
 
-  const muted = Array.from({ length: 9 }, (_, i) => Boolean(src.muted?.[i]));
-  const soloed = Array.from({ length: 9 }, (_, i) => Boolean(src.soloed?.[i]));
+  const muted = hydrateMixFlags(src.muted);
+  const soloed = hydrateMixFlags(src.soloed);
 
   return {
     activeSlot,
@@ -109,6 +175,75 @@ export function cloneSequencerState(src) {
     muted,
     soloed,
   };
+}
+
+/**
+ * Compact, lossless serialization of sequencer state for presets & GitHub manifest storage.
+ * Hydrates identically via cloneSequencerState().
+ */
+export function serializeSequencerState(src) {
+  const full = cloneSequencerState(src);
+  const patterns = {};
+
+  for (const slot of PATTERN_SLOTS) {
+    const pat = full.patterns[slot];
+    const totalSteps = (pat.bars || 1) * STEPS_PER_BAR;
+    const sparseTracks = {};
+    let hasSteps = false;
+
+    for (let t = 0; t < 9; t++) {
+      const steps = pat.tracks[t]?.steps;
+      if (!steps) continue;
+      const trackMap = {};
+      let trackHasAny = false;
+      for (let s = 0; s < totalSteps; s++) {
+        const st = steps[s];
+        if (!st || !st.active) continue;
+        const compactStep = { vel: roundTo(st.vel ?? 0.86, 3) };
+        if (Math.abs(st.nudge || 0) >= 0.001) compactStep.nudge = roundTo(st.nudge, 4);
+        if ((st.roll || 1) !== 1) compactStep.roll = normalizeRoll(st.roll);
+        if (Math.round(st.pitch || 0) !== 0) compactStep.pitch = Math.round(st.pitch);
+        if ((st.prob ?? 1) < 0.999) compactStep.prob = roundTo(st.prob, 3);
+        if (Math.abs(st.filter || 0) >= 0.005) compactStep.filter = roundTo(st.filter, 3);
+        if (Array.isArray(st.subHits) && st.subHits.length > 1) {
+          compactStep.subHits = st.subHits.map((sh) => [
+            roundTo(sh.dt ?? 0, 4),
+            roundTo(sh.velRatio ?? 1, 3),
+          ]);
+        }
+        trackMap[String(s)] = compactStep;
+        trackHasAny = true;
+        hasSteps = true;
+      }
+      if (trackHasAny) {
+        sparseTracks[String(t)] = trackMap;
+      }
+    }
+
+    if (hasSteps || pat.bars !== 1 || Math.abs((pat.swing ?? 50) - 50) >= 0.01) {
+      const entry = {
+        bars: pat.bars,
+        swing: pat.swing,
+      };
+      if (hasSteps) entry.tracks = sparseTracks;
+      patterns[slot] = entry;
+    }
+  }
+
+  const mutedIndices = [];
+  const soloedIndices = [];
+  for (let i = 0; i < 9; i++) {
+    if (full.muted[i]) mutedIndices.push(i);
+    if (full.soloed[i]) soloedIndices.push(i);
+  }
+
+  const out = {
+    activeSlot: full.activeSlot,
+    patterns,
+  };
+  if (mutedIndices.length) out.muted = mutedIndices;
+  if (soloedIndices.length) out.soloed = soloedIndices;
+  return out;
 }
 
 export function getActivePattern(state) {
@@ -126,6 +261,11 @@ export function patternHasSteps(pattern) {
     }
   }
   return false;
+}
+
+export function sequencerHasAnySteps(state) {
+  if (!state || !state.patterns) return false;
+  return PATTERN_SLOTS.some((slot) => patternHasSteps(state.patterns[slot]));
 }
 
 /**
@@ -166,6 +306,27 @@ export function copyPatternToSlot(state, fromSlot, toSlot) {
   const copied = clonePattern(state.patterns[fromSlot], toSlot);
   copied.id = toSlot;
   state.patterns[toSlot] = copied;
+}
+
+export function swapSequencerPads(state, idxA, idxB) {
+  if (!state || idxA === idxB || idxA < 0 || idxA >= 9 || idxB < 0 || idxB >= 9) return;
+  for (const slot of PATTERN_SLOTS) {
+    const pat = state.patterns?.[slot];
+    if (!pat || !Array.isArray(pat.tracks)) continue;
+    const tmp = pat.tracks[idxA];
+    pat.tracks[idxA] = pat.tracks[idxB];
+    pat.tracks[idxB] = tmp;
+  }
+  if (Array.isArray(state.muted)) {
+    const tmpM = state.muted[idxA];
+    state.muted[idxA] = state.muted[idxB];
+    state.muted[idxB] = tmpM;
+  }
+  if (Array.isArray(state.soloed)) {
+    const tmpS = state.soloed[idxA];
+    state.soloed[idxA] = state.soloed[idxB];
+    state.soloed[idxB] = tmpS;
+  }
 }
 
 export function clearTrack(pattern, padIndex) {
@@ -245,16 +406,16 @@ export function humanizePattern(pattern) {
       const isBeatOne = s % 16 === 0;
       const velJitter = (Math.random() * 2 - 1) * (isBeatOne ? 0.04 : 0.09);
       const nudgeJitter = (Math.random() * 2 - 1) * (isBeatOne ? 0.025 : 0.075);
-      st.vel = clamp(st.vel + velJitter, 0.2, 1.0, st.vel);
-      st.nudge = clamp(st.nudge + nudgeJitter, -0.42, 0.42, st.nudge);
+      st.vel = roundTo(clamp(st.vel + velJitter, 0.2, 1.0, st.vel), 3);
+      st.nudge = roundTo(clamp(st.nudge + nudgeJitter, -MAX_NUDGE, MAX_NUDGE, st.nudge), 4);
     }
   }
 }
 
 /**
  * Compiles a Groovebox Pattern into exact Audio-scheduled Looper events
- * with MPC swing, per-step micro-timing nudge, ratchet/roll subdivisions,
- * per-step pitch/filter locks, and probability groups.
+ * with MPC swing, per-step micro-timing nudge, exact freeform subHits,
+ * ratchet/roll subdivisions, per-step pitch/filter locks, and probability groups.
  */
 export function compilePatternToEvents(pattern, bpm) {
   const safeBpm = Math.max(40, Math.min(240, Number(bpm) || 116));
@@ -282,9 +443,9 @@ export function compilePatternToEvents(pattern, bpm) {
       const baseOffset =
         s * stepDur +
         (s % 2 === 1 ? swingDelaySec : 0) +
-        (st.nudge || 0) * stepDur;
+        clamp(st.nudge || 0, -MAX_NUDGE, MAX_NUDGE, 0) * stepDur;
 
-      const roll = normalizeRoll(st.roll || 1);
+      const baseVel = clamp(st.vel ?? 0.86, 0.1, 1.0, 0.86);
       const prob = clamp(st.prob ?? 1, 0.1, 1.0, 1);
       const tuneOffset = Math.round(clamp(st.pitch ?? 0, -12, 12, 0));
       const filterOffset = clamp(st.filter ?? 0, -1, 1, 0);
@@ -292,6 +453,34 @@ export function compilePatternToEvents(pattern, bpm) {
       const overrides = hasOverrides ? { tuneOffset, filterOffset } : null;
       const probGroup = prob < 0.999 ? `${padIndex}:${s}` : null;
 
+      if (Array.isArray(st.subHits) && st.subHits.length > 1) {
+        // Lossless exact multi-hit playback (flams, 32nd rolls, unquantized ghost/double hits)
+        for (let r = 0; r < st.subHits.length; r++) {
+          const sh = st.subHits[r];
+          let rawTime = baseOffset + (sh.dt || 0) * stepDur;
+          rawTime = ((rawTime % loopDuration) + loopDuration) % loopDuration;
+          if (rawTime >= loopDuration - 0.0002) rawTime = 0;
+          const velocity = clamp(baseVel * clamp(sh.velRatio ?? 1, 0.1, 1.25, 1), 0.1, 1.0, baseVel);
+
+          events.push({
+            id: idCounter++,
+            padIndex,
+            velocity,
+            rawTime,
+            takeId: 0,
+            recordedInCycle: -1,
+            _wrappedFromCycle: null,
+            source: 'seq',
+            stepIndex: s,
+            prob,
+            probGroup,
+            overrides,
+          });
+        }
+        continue;
+      }
+
+      const roll = normalizeRoll(st.roll || 1);
       for (let r = 0; r < roll; r++) {
         const subOffset = roll > 1 ? (r / roll) * stepDur : 0;
         let rawTime = baseOffset + subOffset;
@@ -299,7 +488,7 @@ export function compilePatternToEvents(pattern, bpm) {
         if (rawTime >= loopDuration - 0.0002) rawTime = 0;
 
         // Subtle dynamic shading inside multi-hit rolls so rolls sound crisp & musical
-        let velocity = clamp(st.vel ?? 0.86, 0.1, 1.0, 0.86);
+        let velocity = baseVel;
         if (roll > 1 && r > 0) {
           const ramp = 0.72 + 0.24 * (r / (roll - 1));
           velocity = clamp(velocity * ramp, 0.1, 1.0, velocity);
@@ -333,64 +522,528 @@ export function compilePatternToEvents(pattern, bpm) {
   };
 }
 
-/**
- * Imports live-recorded Looper hits into a Groovebox Pattern while preserving
- * each hit's exact velocity and micro-timing nudge (-48%..+48% of a 16th step).
- */
-export function importLooperEventsToPattern(events, loopDuration, bpm, { id = 'A', syncMode = 'sync' } = {}) {
-  const safeBpm = Math.max(40, Math.min(240, Number(bpm) || 116));
-  const stepDur = (60 / safeBpm) / 4;
-  const barDur = stepDur * STEPS_PER_BAR;
+// =========================================================================
+// High-Fidelity Freeform / Live Looper -> Groovebox Sequencer Conversion
+// =========================================================================
 
-  let bars = 1;
-  if (loopDuration > barDur * 2.55) bars = 4;
-  else if (loopDuration > barDur * 1.35) bars = 2;
+function circularDelta(pos, center, totalSteps) {
+  let d = pos - center;
+  const half = totalSteps * 0.5;
+  while (d > half) d -= totalSteps;
+  while (d < -half) d += totalSteps;
+  return d;
+}
 
-  const pattern = createEmptyPattern(id, bars);
-  if (!Array.isArray(events) || !events.length || loopDuration <= 0) {
-    return pattern;
+function stepSwungCenter(stepIdx, swingStepOffset) {
+  return stepIdx + (stepIdx % 2 === 1 ? swingStepOffset : 0);
+}
+
+function findNearestSwungStep(pos, totalSteps, swingStepOffset) {
+  const base = Math.floor(pos);
+  let bestStep = ((base % totalSteps) + totalSteps) % totalSteps;
+  let bestDelta = Infinity;
+  for (let cand = base - 1; cand <= base + 2; cand++) {
+    const idx = ((cand % totalSteps) + totalSteps) % totalSteps;
+    const center = stepSwungCenter(idx, swingStepOffset);
+    const d = circularDelta(pos, center, totalSteps);
+    if (Math.abs(d) < Math.abs(bestDelta)) {
+      bestDelta = d;
+      bestStep = idx;
+    }
   }
+  return { stepIdx: bestStep, delta: bestDelta };
+}
 
-  const totalSteps = bars * STEPS_PER_BAR;
-  const hitCounts = Array.from({ length: 9 }, () => new Int16Array(totalSteps));
+function median(values) {
+  if (!values.length) return 0;
+  const sorted = values.slice().sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) * 0.5;
+}
 
-  for (const ev of events) {
-    if (!ev || ev.padIndex < 0 || ev.padIndex >= 9) continue;
-    const raw = ((ev.rawTime % loopDuration) + loopDuration) % loopDuration;
+/**
+ * Evaluates a candidate (bars, repeat) grid for a live recording.
+ * Balances exact tempo plausibility, collision avoidance, rhythmic grid alignment,
+ * and anti-double-time (octave error) protection.
+ */
+function scoreGridCandidate(cleanEvents, loopDuration, currentBpm, bars, repeat, { biasCurrentBpm = false } = {}) {
+  const effectiveSteps = (bars * STEPS_PER_BAR) / repeat;
+  const impliedBpm = (bars * 240) / (loopDuration * repeat);
+  const stepDurSec = loopDuration / effectiveSteps;
 
-    // Map proportionally across totalSteps so both FREE and SYNC loops fit cleanly
-    const pos =
-      syncMode === 'sync' && Math.abs(loopDuration - bars * barDur) < stepDur * 0.5
-        ? raw / stepDur
-        : (raw / loopDuration) * totalSteps;
-
-    const rounded = Math.round(pos);
-    const stepIdx = ((rounded % totalSteps) + totalSteps) % totalSteps;
-    const nudge = clamp(pos - rounded, -0.46, 0.46, 0);
-    const vel = clamp(ev.velocity ?? 0.86, 0.1, 1.0, 0.86);
-
-    const track = pattern.tracks[ev.padIndex];
-    const existing = track.steps[stepIdx];
-    hitCounts[ev.padIndex][stepIdx] += 1;
-
-    if (!existing) {
-      track.steps[stepIdx] = createDefaultStep({
-        vel,
-        nudge: Math.abs(nudge) < 0.03 ? 0 : nudge,
-        roll: 1,
-        pitch: ev.overrides?.tuneOffset || 0,
-        filter: ev.overrides?.filterOffset || 0,
-        prob: ev.prob ?? 1,
-      });
-    } else {
-      // Multiple rapid live hits inside one 16th slot -> upgrade to roll!
-      const count = hitCounts[ev.padIndex][stepIdx];
-      existing.roll = normalizeRoll(Math.min(4, count));
-      existing.vel = Math.max(existing.vel, vel);
+  // Test straight & swung offsets to measure true rhythmic alignment
+  let bestRms = Infinity;
+  let bestSwingOffset = 0;
+  for (let sw = 0; sw <= 0.45 + 1e-6; sw += 0.05) {
+    let sqSum = 0;
+    for (let i = 0; i < cleanEvents.length; i++) {
+      const pos = (cleanEvents[i].rawTime / loopDuration) * effectiveSteps;
+      const { delta } = findNearestSwungStep(pos, effectiveSteps, sw);
+      sqSum += delta * delta;
+    }
+    const rms = Math.sqrt(sqSum / Math.max(1, cleanEvents.length));
+    // Tiny tie-breaker favoring straight grid unless swing genuinely helps
+    const penalizedRms = rms + sw * 0.025;
+    if (penalizedRms < bestRms) {
+      bestRms = penalizedRms;
+      bestSwingOffset = sw;
     }
   }
 
-  return pattern;
+  // Count non-flam same-pad collisions (real rhythmic hits >= 65ms apart crowding one step)
+  const byPad = new Map();
+  let oddHits = 0;
+  let totalHits = 0;
+  for (let i = 0; i < cleanEvents.length; i++) {
+    const ev = cleanEvents[i];
+    const pos = (ev.rawTime / loopDuration) * effectiveSteps;
+    const { stepIdx } = findNearestSwungStep(pos, effectiveSteps, bestSwingOffset);
+    if (stepIdx % 2 === 1) oddHits += 1;
+    totalHits += 1;
+    if (!byPad.has(ev.padIndex)) byPad.set(ev.padIndex, []);
+    byPad.get(ev.padIndex).push({ pos, rawTime: ev.rawTime });
+  }
+
+  let hardCollisions = 0;
+  let totalNonFlamPairs = 0;
+  for (const list of byPad.values()) {
+    list.sort((a, b) => a.rawTime - b.rawTime);
+    for (let i = 0; i < list.length; i++) {
+      const next = list[(i + 1) % list.length];
+      const dtSec =
+        i + 1 < list.length
+          ? next.rawTime - list[i].rawTime
+          : loopDuration - list[i].rawTime + next.rawTime;
+      if (dtSec < 0.065) continue; // Ignore intentional micro-flams (<65ms)
+      totalNonFlamPairs += 1;
+      const dtSteps = dtSec / stepDurSec;
+      if (dtSteps < 0.58) {
+        hardCollisions += 1;
+      }
+    }
+  }
+
+  const collisionRate = totalNonFlamPairs > 0 ? hardCollisions / totalNonFlamPairs : 0;
+
+  // Natural human drum tempo center (~108 BPM, wide musical sweet spot 72..155 BPM)
+  const logTempoDist = Math.abs(Math.log2(Math.max(20, impliedBpm) / 108));
+  let tempoCost = logTempoDist * 0.48;
+  if (impliedBpm < 55 || impliedBpm > 185) {
+    tempoCost += 0.45;
+  }
+  if (impliedBpm < 40 || impliedBpm > 240) {
+    tempoCost += 2.5;
+  }
+
+  // Anti-double-time check: if doubling bars leaves odd steps virtually unused while pushing tempo high
+  const oddRatio = totalHits > 0 ? oddHits / totalHits : 0;
+  let doubleTimePenalty = 0;
+  if (bars > 1 && totalHits >= 4 && oddRatio < 0.08 && impliedBpm > 132) {
+    doubleTimePenalty = 0.34;
+  }
+
+  // Mild preference for currentBpm when close (especially if metronome was used)
+  const curBpmRatioErr = Math.abs(Math.log2(Math.max(20, impliedBpm) / Math.max(40, currentBpm)));
+  const currentBpmBias = biasCurrentBpm
+    ? curBpmRatioErr * 0.9
+    : curBpmRatioErr < 0.14
+      ? -0.06 * (1 - curBpmRatioErr / 0.14)
+      : 0;
+
+  // Small complexity preference against unnecessary repetition unless tempo demands it
+  const repeatPenalty = repeat > 1 ? 0.16 : 0;
+
+  const totalCost =
+    collisionRate * 2.1 +
+    bestRms * 1.45 +
+    tempoCost +
+    doubleTimePenalty +
+    currentBpmBias +
+    repeatPenalty;
+
+  return {
+    bars,
+    repeat,
+    impliedBpm,
+    targetBpm: Math.round(clamp(impliedBpm, 40, 240, currentBpm)),
+    totalCost,
+    collisionRate,
+    bestRms,
+  };
+}
+
+function detectOptimalGrid(cleanEvents, loopDuration, currentBpm, { syncMode = 'free', usedMetronome = false } = {}) {
+  const safeBpm = Math.max(40, Math.min(240, Number(currentBpm) || 116));
+  const barDur = (60 / safeBpm) * 4;
+  const exactBars = loopDuration / barDur;
+
+  if (syncMode === 'sync') {
+    // Handle short 1-beat / 2-beat synced loops seamlessly by repeating into 1 full bar
+    if (exactBars <= 0.35) {
+      const targetBpm = Math.round(clamp(60 / loopDuration, 40, 240, safeBpm));
+      return { bars: 1, repeat: 4, targetBpm, exactStepSync: Math.abs(exactBars - 0.25) < 0.03 };
+    }
+    if (exactBars <= 0.65) {
+      const targetBpm = Math.round(clamp(120 / loopDuration, 40, 240, safeBpm));
+      return { bars: 1, repeat: 2, targetBpm, exactStepSync: Math.abs(exactBars - 0.5) < 0.04 };
+    }
+    // Standard 1, 2, or 4 bar synced loops keep exact BPM
+    for (const b of [1, 2, 4]) {
+      if (Math.abs(exactBars - b) < 0.08) {
+        return { bars: b, repeat: 1, targetBpm: safeBpm, exactStepSync: true };
+      }
+    }
+    // Odd bar counts in SYNC (e.g., 3 beats or 3 bars): preserve exact loopDuration via best bar fit
+    const bars = exactBars <= 1.45 ? 1 : exactBars <= 2.4 ? 2 : 4;
+    const targetBpm = Math.round(clamp((bars * 240) / loopDuration, 40, 240, safeBpm));
+    return { bars, repeat: 1, targetBpm, exactStepSync: false };
+  }
+
+  // Candidate grid interpretations for FREE recordings
+  const candidates = [
+    { bars: 1, repeat: 1 },
+    { bars: 2, repeat: 1 },
+    { bars: 4, repeat: 1 },
+  ];
+  if (240 / loopDuration > 180) {
+    candidates.push({ bars: 1, repeat: 2 });
+  }
+  if (120 / loopDuration > 180) {
+    candidates.push({ bars: 1, repeat: 4 });
+  }
+
+  const scored = candidates.map((c) =>
+    scoreGridCandidate(cleanEvents, loopDuration, safeBpm, c.bars, c.repeat, {
+      biasCurrentBpm: usedMetronome,
+    })
+  );
+
+  // Prefer candidates whose implied BPM is cleanly inside [40..240]
+  const valid = scored.filter((s) => s.impliedBpm >= 40 && s.impliedBpm <= 240);
+  const pool = valid.length ? valid : scored;
+  pool.sort((a, b) => a.totalCost - b.totalCost);
+
+  const best = pool[0];
+  return {
+    bars: best.bars,
+    repeat: best.repeat,
+    targetBpm: best.targetBpm,
+    exactStepSync: false,
+  };
+}
+
+/**
+ * Extracts consistent MPC swing from freeform hit positions only when it genuinely
+ * tightens odd-step timing without pushing any hit outside [-MAX_NUDGE, +MAX_NUDGE].
+ */
+function detectSafeSwing(expandedHits, totalSteps) {
+  const evenDeltas = [];
+  const oddDeltas = [];
+
+  for (let i = 0; i < expandedHits.length; i++) {
+    const pos = expandedHits[i].pos;
+    const rounded = Math.round(pos);
+    const stepIdx = ((rounded % totalSteps) + totalSteps) % totalSteps;
+    const delta = pos - rounded;
+    if (stepIdx % 2 === 1) {
+      oddDeltas.push(delta);
+    } else {
+      evenDeltas.push(delta);
+    }
+  }
+
+  if (oddDeltas.length < 3) return 50;
+
+  const medOdd = median(oddDeltas);
+  const medEven = evenDeltas.length ? median(evenDeltas) : 0;
+  let candidateOffset = medOdd - medEven;
+
+  // Require noticeable groove swing (> ~16% display swing) before setting global Swing pill
+  if (candidateOffset < 0.08) return 50;
+  candidateOffset = clamp(candidateOffset, 0, 0.5, 0);
+
+  // Clamp swing offset so no odd-step hit is pushed outside [-MAX_NUDGE, +MAX_NUDGE]
+  let maxAllowed = candidateOffset;
+  for (let i = 0; i < oddDeltas.length; i++) {
+    const allowedForHit = oddDeltas[i] + MAX_NUDGE;
+    if (allowedForHit < maxAllowed) {
+      maxAllowed = allowedForHit;
+    }
+  }
+  candidateOffset = Math.max(0, Math.min(candidateOffset, maxAllowed));
+  if (candidateOffset < 0.08) return 50;
+
+  // Verify applying this swing reduces absolute odd-step timing error
+  let absStraight = 0;
+  let absSwung = 0;
+  for (let i = 0; i < oddDeltas.length; i++) {
+    absStraight += Math.abs(oddDeltas[i]);
+    absSwung += Math.abs(oddDeltas[i] - candidateOffset);
+  }
+  if (absSwung >= absStraight * 0.85) return 50;
+
+  return Math.round((50 + candidateOffset * 50) * 100) / 100;
+}
+
+/**
+ * Assigns a single track's hits onto steps with neighbor-spreading (avoiding false collisions
+ * when adjacent steps are empty) and lossless exact `subHits` for true flams / rapid rolls.
+ */
+function assignTrackHitsToSteps(track, hits, totalSteps, swingStepOffset) {
+  if (!hits.length) return;
+
+  const buckets = Array.from({ length: totalSteps }, () => []);
+  for (let i = 0; i < hits.length; i++) {
+    const h = hits[i];
+    const { stepIdx } = findNearestSwungStep(h.pos, totalSteps, swingStepOffset);
+    buckets[stepIdx].push(h);
+  }
+
+  const sortBucket = (stepIdx) => {
+    const c = stepSwungCenter(stepIdx, swingStepOffset);
+    buckets[stepIdx].sort(
+      (a, b) => circularDelta(a.pos, c, totalSteps) - circularDelta(b.pos, c, totalSteps)
+    );
+  };
+
+  for (let s = 0; s < totalSteps; s++) {
+    if (buckets[s].length > 1) sortBucket(s);
+  }
+
+  // Spread separated hits (>= 0.28 steps apart) into empty neighboring steps within MAX_NUDGE
+  // so distinct kicks/hats remain independently editable cells instead of collapsing into rolls.
+  const MIN_SEPARATE_GAP = 0.28;
+  for (let pass = 0; pass < totalSteps; pass++) {
+    let moved = false;
+    for (let s = 0; s < totalSteps; s++) {
+      const bucket = buckets[s];
+      if (bucket.length < 2) continue;
+      sortBucket(s);
+
+      const centerS = stepSwungCenter(s, swingStepOffset);
+      const prev = (s - 1 + totalSteps) % totalSteps;
+      const next = (s + 1) % totalSteps;
+
+      const first = bucket[0];
+      const second = bucket[1];
+      const last = bucket[bucket.length - 1];
+      const penult = bucket[bucket.length - 2];
+
+      const gapFirst = circularDelta(second.pos, centerS, totalSteps) - circularDelta(first.pos, centerS, totalSteps);
+      const gapLast = circularDelta(last.pos, centerS, totalSteps) - circularDelta(penult.pos, centerS, totalSteps);
+
+      const dPrev = circularDelta(first.pos, stepSwungCenter(prev, swingStepOffset), totalSteps);
+      const dNext = circularDelta(last.pos, stepSwungCenter(next, swingStepOffset), totalSteps);
+
+      const canMovePrev =
+        buckets[prev].length === 0 && gapFirst >= MIN_SEPARATE_GAP && Math.abs(dPrev) <= MAX_NUDGE;
+      const canMoveNext =
+        buckets[next].length === 0 && gapLast >= MIN_SEPARATE_GAP && Math.abs(dNext) <= MAX_NUDGE;
+
+      if (canMovePrev && (!canMoveNext || Math.abs(dPrev) <= Math.abs(dNext))) {
+        buckets[prev].push(bucket.shift());
+        moved = true;
+      } else if (canMoveNext) {
+        buckets[next].push(bucket.pop());
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+
+  // Convert each bucket into a clean step (single hit or lossless multi-hit subHits)
+  for (let s = 0; s < totalSteps; s++) {
+    const bucket = buckets[s];
+    if (!bucket.length) continue;
+    sortBucket(s);
+
+    const centerS = stepSwungCenter(s, swingStepOffset);
+    if (bucket.length === 1) {
+      const h = bucket[0];
+      const rawDelta = circularDelta(h.pos, centerS, totalSteps);
+      const nudge = clamp(rawDelta, -MAX_NUDGE, MAX_NUDGE, 0);
+      track.steps[s] = createDefaultStep({
+        vel: h.vel,
+        nudge: Math.abs(nudge) < 0.015 ? 0 : roundTo(nudge, 4),
+        roll: 1,
+        pitch: h.pitch || 0,
+        filter: h.filter || 0,
+        prob: h.prob ?? 1,
+      });
+      continue;
+    }
+
+    // Deduplicate accidental ultra-tight double triggers (< 0.03 steps) within same bucket
+    const deduped = [];
+    for (const h of bucket) {
+      const prev = deduped[deduped.length - 1];
+      if (prev && Math.abs(circularDelta(h.pos, prev.pos, totalSteps)) < 0.03) {
+        prev.vel = Math.max(prev.vel, h.vel);
+      } else {
+        deduped.push({ ...h });
+      }
+    }
+
+    if (deduped.length === 1) {
+      const h = deduped[0];
+      const nudge = clamp(circularDelta(h.pos, centerS, totalSteps), -MAX_NUDGE, MAX_NUDGE, 0);
+      track.steps[s] = createDefaultStep({
+        vel: h.vel,
+        nudge: Math.abs(nudge) < 0.015 ? 0 : roundTo(nudge, 4),
+        roll: 1,
+        pitch: h.pitch || 0,
+        filter: h.filter || 0,
+        prob: h.prob ?? 1,
+      });
+      continue;
+    }
+
+    const deltas = deduped.map((h) => circularDelta(h.pos, centerS, totalSteps));
+    const anchorNudge = clamp(deltas[0], -MAX_NUDGE, MAX_NUDGE, 0);
+    const maxVel = Math.max(...deduped.map((h) => h.vel));
+    const subHits = deduped.map((h, idx) => ({
+      dt: roundTo(deltas[idx] - anchorNudge, 4),
+      velRatio: roundTo(clamp(h.vel / Math.max(0.1, maxVel), 0.1, 1.0, 1), 3),
+    }));
+
+    track.steps[s] = createDefaultStep({
+      vel: maxVel,
+      nudge: Math.abs(anchorNudge) < 0.015 ? 0 : roundTo(anchorNudge, 4),
+      roll: normalizeRoll(Math.min(6, deduped.length)),
+      pitch: deduped[0].pitch || 0,
+      filter: deduped[0].filter || 0,
+      prob: deduped[0].prob ?? 1,
+      subHits,
+    });
+  }
+}
+
+/**
+ * Imports live-recorded Looper hits into a Groovebox Pattern with high timing fidelity:
+ * - Automatically detects true bar count (1/2/4B), short-loop tiling, and exact tempo (BPM)
+ * - Detects authentic MPC swing when present without distorting any hit
+ * - Spreads nearby hits onto empty neighboring steps within ±75% nudge
+ * - Preserves exact micro-timing & velocity of flams / rapid rolls via lossless `subHits`
+ *
+ * Returns `{ pattern, bpm, bars, repeat }`.
+ */
+export function importLooperEventsToPattern(
+  events,
+  loopDuration,
+  bpm,
+  { id = 'A', syncMode = 'free', usedMetronome = false, quantized = false } = {}
+) {
+  const safeBpm = Math.max(40, Math.min(240, Number(bpm) || 116));
+  if (!Array.isArray(events) || !events.length || !loopDuration || loopDuration <= 0) {
+    return {
+      pattern: createEmptyPattern(id, 1),
+      bpm: safeBpm,
+      bars: 1,
+      repeat: 1,
+    };
+  }
+
+  const cleanEvents = [];
+  for (const ev of events) {
+    if (!ev || ev.padIndex < 0 || ev.padIndex >= 9) continue;
+    const raw = ((ev.rawTime % loopDuration) + loopDuration) % loopDuration;
+    cleanEvents.push({
+      padIndex: ev.padIndex,
+      rawTime: raw,
+      vel: clamp(ev.velocity ?? 0.86, 0.1, 1.0, 0.86),
+      pitch: ev.overrides?.tuneOffset || 0,
+      filter: ev.overrides?.filterOffset || 0,
+      prob: ev.prob ?? 1,
+    });
+  }
+
+  if (!cleanEvents.length) {
+    return {
+      pattern: createEmptyPattern(id, 1),
+      bpm: safeBpm,
+      bars: 1,
+      repeat: 1,
+    };
+  }
+
+  const grid = detectOptimalGrid(cleanEvents, loopDuration, safeBpm, { syncMode, usedMetronome });
+  const pattern = createEmptyPattern(id, grid.bars);
+  const totalSteps = grid.bars * STEPS_PER_BAR;
+  const effectiveSteps = totalSteps / grid.repeat;
+  const stepDur = (60 / grid.targetBpm) / 4;
+
+  // Map events into [0, totalSteps), tiling cleanly if a short 1-beat or 2-beat loop was recorded
+  const expandedHits = [];
+  for (let rep = 0; rep < grid.repeat; rep++) {
+    const repStepOffset = rep * effectiveSteps;
+    for (let i = 0; i < cleanEvents.length; i++) {
+      const ev = cleanEvents[i];
+      const basePos = grid.exactStepSync
+        ? ev.rawTime / stepDur
+        : (ev.rawTime / loopDuration) * effectiveSteps;
+      const pos = (((repStepOffset + basePos) % totalSteps) + totalSteps) % totalSteps;
+      expandedHits.push({
+        padIndex: ev.padIndex,
+        pos,
+        vel: ev.vel,
+        pitch: ev.pitch,
+        filter: ev.filter,
+        prob: ev.prob,
+      });
+    }
+  }
+
+  // Extract safe global swing for unquantized live grooves
+  const detectedSwing = quantized ? 50 : detectSafeSwing(expandedHits, totalSteps);
+  pattern.swing = detectedSwing;
+  const swingStepOffset = (detectedSwing - 50) / 50;
+
+  // Assign each pad's hits with neighbor-spreading and exact multi-hit preservation
+  for (let padIndex = 0; padIndex < 9; padIndex++) {
+    const trackHits = expandedHits.filter((h) => h.padIndex === padIndex);
+    if (!trackHits.length) continue;
+    assignTrackHitsToSteps(pattern.tracks[padIndex], trackHits, totalSteps, swingStepOffset);
+  }
+
+  return {
+    pattern,
+    bpm: grid.targetBpm,
+    bars: grid.bars,
+    repeat: grid.repeat,
+  };
+}
+
+/**
+ * Extracts individual hit positions (in step units) from an existing sequencer step
+ * so live overdubs can merge losslessly with existing hits, rolls, or subHits.
+ */
+function extractExistingStepHits(step, stepIdx, swingStepOffset, totalSteps) {
+  const center = stepSwungCenter(stepIdx, swingStepOffset);
+  const basePos = center + clamp(step.nudge || 0, -MAX_NUDGE, MAX_NUDGE, 0);
+  const baseVel = clamp(step.vel ?? 0.86, 0.1, 1.0, 0.86);
+
+  if (Array.isArray(step.subHits) && step.subHits.length > 1) {
+    return step.subHits.map((sh) => ({
+      pos: (((basePos + (sh.dt || 0)) % totalSteps) + totalSteps) % totalSteps,
+      vel: clamp(baseVel * clamp(sh.velRatio ?? 1, 0.1, 1.25, 1), 0.1, 1.0, baseVel),
+    }));
+  }
+
+  const roll = normalizeRoll(step.roll || 1);
+  const out = [];
+  for (let r = 0; r < roll; r++) {
+    const subOff = roll > 1 ? r / roll : 0;
+    let vel = baseVel;
+    if (roll > 1 && r > 0) {
+      const ramp = 0.72 + 0.24 * (r / (roll - 1));
+      vel = clamp(vel * ramp, 0.1, 1.0, vel);
+    }
+    out.push({
+      pos: (((basePos + subOff) % totalSteps) + totalSteps) % totalSteps,
+      vel,
+    });
+  }
+  return out;
 }
 
 /**
@@ -405,45 +1058,79 @@ export function mergeLiveEventsIntoPattern(pattern, liveEvents, loopDuration) {
   const totalSteps = (pattern.bars || 1) * STEPS_PER_BAR;
   const swingPct = clamp(pattern.swing ?? 50, 50, 75, 50);
   const swingStepOffset = (swingPct - 50) / 50;
-  const liveCounts = Array.from({ length: 9 }, () => new Int16Array(totalSteps));
 
   for (const ev of liveEvents) {
     if (!ev || ev.padIndex < 0 || ev.padIndex >= 9) continue;
     const raw = ((ev.rawTime % loopDuration) + loopDuration) % loopDuration;
     const pos = (raw / loopDuration) * totalSteps;
+    const vel = clamp(ev.velocity ?? 0.86, 0.1, 1.0, 0.86);
+    const track = pattern.tracks[ev.padIndex];
 
-    // Pick closest swung step center
-    const base = Math.floor(pos);
-    let bestStep = ((base % totalSteps) + totalSteps) % totalSteps;
-    let bestDelta = Infinity;
-    for (let cand = base - 1; cand <= base + 2; cand++) {
-      const idx = ((cand % totalSteps) + totalSteps) % totalSteps;
-      const center = cand + (idx % 2 === 1 ? swingStepOffset : 0);
-      const delta = pos - center;
-      if (Math.abs(delta) < Math.abs(bestDelta)) {
-        bestDelta = delta;
-        bestStep = idx;
+    const nearest = findNearestSwungStep(pos, totalSteps, swingStepOffset);
+    let targetStep = nearest.stepIdx;
+    let targetDelta = nearest.delta;
+    const existing = track.steps[targetStep];
+
+    // If nearest step is already occupied and this live hit is clearly separated (>= 0.28 steps)
+    // and an adjacent step is free within MAX_NUDGE, place it cleanly on the adjacent empty step!
+    if (existing && existing.active) {
+      const existingCenter = stepSwungCenter(targetStep, swingStepOffset);
+      const existingBasePos = existingCenter + (existing.nudge || 0);
+      const sepFromExisting = Math.abs(circularDelta(pos, existingBasePos, totalSteps));
+
+      if (sepFromExisting >= 0.28) {
+        const altStep =
+          targetDelta < 0
+            ? (targetStep - 1 + totalSteps) % totalSteps
+            : (targetStep + 1) % totalSteps;
+        const altDelta = circularDelta(pos, stepSwungCenter(altStep, swingStepOffset), totalSteps);
+        if ((!track.steps[altStep] || !track.steps[altStep].active) && Math.abs(altDelta) <= MAX_NUDGE) {
+          targetStep = altStep;
+          targetDelta = altDelta;
+        }
       }
     }
 
-    const nudge = clamp(bestDelta, -0.46, 0.46, 0);
-    const vel = clamp(ev.velocity ?? 0.86, 0.1, 1.0, 0.86);
-    const track = pattern.tracks[ev.padIndex];
-    const existing = track.steps[bestStep];
-    liveCounts[ev.padIndex][bestStep] += 1;
-
-    if (!existing || !existing.active) {
-      track.steps[bestStep] = createDefaultStep({
+    const current = track.steps[targetStep];
+    if (!current || !current.active) {
+      const nudge = clamp(targetDelta, -MAX_NUDGE, MAX_NUDGE, 0);
+      track.steps[targetStep] = createDefaultStep({
         vel,
-        nudge: Math.abs(nudge) < 0.03 ? 0 : nudge,
+        nudge: Math.abs(nudge) < 0.015 ? 0 : roundTo(nudge, 4),
         roll: 1,
       });
-    } else if (liveCounts[ev.padIndex][bestStep] > 1) {
-      existing.roll = normalizeRoll(Math.min(4, Math.max(existing.roll || 1, liveCounts[ev.padIndex][bestStep])));
-      existing.vel = Math.max(existing.vel, vel);
-    } else {
-      existing.vel = Math.max(existing.vel, vel);
+      continue;
     }
+
+    // Merge cleanly with existing step hits without destroying timing
+    const center = stepSwungCenter(targetStep, swingStepOffset);
+    const combined = extractExistingStepHits(current, targetStep, swingStepOffset, totalSteps);
+    const nearDup = combined.find((h) => Math.abs(circularDelta(h.pos, pos, totalSteps)) < 0.06);
+    if (nearDup) {
+      nearDup.vel = Math.max(nearDup.vel, vel);
+    } else {
+      combined.push({ pos, vel });
+    }
+
+    combined.sort(
+      (a, b) => circularDelta(a.pos, center, totalSteps) - circularDelta(b.pos, center, totalSteps)
+    );
+
+    if (combined.length === 1) {
+      current.vel = roundTo(combined[0].vel, 3);
+      continue;
+    }
+
+    const deltas = combined.map((h) => circularDelta(h.pos, center, totalSteps));
+    const anchorNudge = clamp(deltas[0], -MAX_NUDGE, MAX_NUDGE, 0);
+    const maxVel = Math.max(...combined.map((h) => h.vel));
+    current.vel = roundTo(maxVel, 3);
+    current.nudge = Math.abs(anchorNudge) < 0.015 ? 0 : roundTo(anchorNudge, 4);
+    current.roll = normalizeRoll(Math.min(6, combined.length));
+    current.subHits = combined.map((h, idx) => ({
+      dt: roundTo(deltas[idx] - anchorNudge, 4),
+      velRatio: roundTo(clamp(h.vel / Math.max(0.1, maxVel), 0.1, 1.0, 1), 3),
+    }));
   }
 
   return pattern;

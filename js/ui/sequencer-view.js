@@ -9,7 +9,7 @@
  *  - Per-track Mute (M), Solo (S), Shift (< >), Quick Fill (/4, /2), Audition & Hold-to-Edit Pad
  *  - Swipe-to-paint step grid + aligned 6-mode Fine Control Parameter Lane:
  *      VEL   (10%..100%)
- *      NUDGE (-48%..+48% micro-timing early/late pocket)
+ *      NUDGE (-75%..+75% micro-timing early/late pocket)
  *      ROLL  (1x, 2x, 3x, 4x, 6x ratchet rolls)
  *      PITCH (-12st..+12st per-step tune lock)
  *      PROB  (10%..100% Elektron-style trigger probability)
@@ -25,6 +25,7 @@ import {
   createDefaultStep,
   getActivePattern,
   humanizePattern,
+  MAX_NUDGE,
   PATTERN_SLOTS,
   patternHasSteps,
   quickFillTrack,
@@ -285,8 +286,16 @@ export class SequencerView {
     this.playBtn.setAttribute('aria-label', isPlaying ? 'Pause' : 'Play');
 
     if (this.metroBtn) {
-      this.metroBtn.classList.toggle('is-active', Boolean(this.looper.metronomeEnabled));
-      this.metroBtn.setAttribute('aria-pressed', String(Boolean(this.looper.metronomeEnabled)));
+      const metroOn = Boolean(this.looper.metronomeEnabled);
+      this.metroBtn.classList.toggle('is-active', metroOn);
+      this.metroBtn.setAttribute('aria-pressed', String(metroOn));
+      if (!metroOn) {
+        if (this._metroFlashTimer) {
+          window.clearTimeout(this._metroFlashTimer);
+          this._metroFlashTimer = null;
+        }
+        this.metroBtn.classList.remove('is-metro-tick');
+      }
     }
 
     if (this.bpmValEl) {
@@ -299,9 +308,13 @@ export class SequencerView {
   }
 
   flashMetronome() {
-    if (!this.metroBtn || !this._isVisible) return;
+    if (!this.metroBtn || !this._isVisible || !this.looper.metronomeEnabled) return;
     this.metroBtn.classList.add('is-metro-tick');
-    window.setTimeout(() => this.metroBtn.classList.remove('is-metro-tick'), 90);
+    if (this._metroFlashTimer) window.clearTimeout(this._metroFlashTimer);
+    this._metroFlashTimer = window.setTimeout(() => {
+      this._metroFlashTimer = null;
+      this.metroBtn.classList.remove('is-metro-tick');
+    }, 90);
   }
 
   _ensureSelectedPadVisible() {
@@ -526,7 +539,7 @@ export class SequencerView {
           if (t.identifier === tapTouchId) {
             const dx = t.clientX - tapStartX;
             const dy = t.clientY - tapStartY;
-            if (dx * dx + dy * dy > 144) {
+            if (dx * dx + dy * dy > 484) {
               tapMoved = true;
             }
             break;
@@ -883,8 +896,10 @@ export class SequencerView {
           this._pushUndoSnapshot();
           if (this._paramMode === 'vel') step.vel = 0.86;
           else if (this._paramMode === 'nudge') step.nudge = 0;
-          else if (this._paramMode === 'roll') step.roll = 1;
-          else if (this._paramMode === 'pitch') step.pitch = 0;
+          else if (this._paramMode === 'roll') {
+            step.roll = 1;
+            delete step.subHits;
+          } else if (this._paramMode === 'pitch') step.pitch = 0;
           else if (this._paramMode === 'prob') step.prob = 1;
           else if (this._paramMode === 'filter') step.filter = 0;
           this._activeDragStep = stepIdx;
@@ -918,12 +933,13 @@ export class SequencerView {
         if (this._paramMode === 'vel') {
           step.vel = Math.max(0.1, Math.min(1.0, 0.1 + relY * 0.9));
         } else if (this._paramMode === 'nudge') {
-          let raw = (relY * 2 - 1) * 0.48;
-          if (Math.abs(raw) < 0.035) raw = 0; // crisp center snap
-          step.nudge = Math.max(-0.48, Math.min(0.48, raw));
+          let raw = (relY * 2 - 1) * MAX_NUDGE;
+          if (Math.abs(raw) < 0.04) raw = 0; // crisp center snap
+          step.nudge = Math.max(-MAX_NUDGE, Math.min(MAX_NUDGE, raw));
         } else if (this._paramMode === 'roll') {
           const idx = Math.min(ROLL_OPTIONS.length - 1, Math.floor(relY * ROLL_OPTIONS.length));
           step.roll = ROLL_OPTIONS[idx];
+          delete step.subHits;
         } else if (this._paramMode === 'pitch') {
           const st = Math.round((relY * 2 - 1) * 12);
           step.pitch = Math.max(-12, Math.min(12, st));
@@ -1467,15 +1483,18 @@ export class SequencerView {
 
     // Micro-timing nudge visual shift bar
     const nudge = step.nudge || 0;
-    if (Math.abs(nudge) >= 0.025) {
+    if (Math.abs(nudge) >= 0.02) {
       nudgeEl.classList.add('is-visible');
-      nudgeEl.style.transform = `translateX(${(nudge * 14).toFixed(1)}px)`;
+      const shiftPx = Math.max(-9, Math.min(9, (nudge / MAX_NUDGE) * 9));
+      nudgeEl.style.transform = `translateX(${shiftPx.toFixed(1)}px)`;
     } else {
       nudgeEl.classList.remove('is-visible');
     }
 
-    // Roll pips (2x, 3x, 4x, 6x)
-    const roll = step.roll || 1;
+    // Roll pips (2x, 3x, 4x, 6x or multi-hit imported flams/rolls)
+    const roll = Array.isArray(step.subHits) && step.subHits.length > 1
+      ? Math.max(step.roll || 1, step.subHits.length)
+      : step.roll || 1;
     if (roll > 1) {
       const pipCount = Math.min(4, roll);
       rollsEl.innerHTML = '<i></i>'.repeat(pipCount);
@@ -1621,7 +1640,7 @@ export class SequencerView {
       let norm = 0; // -1 .. +1
       let label = '';
       if (this._paramMode === 'nudge') {
-        norm = (step.nudge || 0) / 0.48;
+        norm = Math.max(-1, Math.min(1, (step.nudge || 0) / MAX_NUDGE));
         const p = Math.round((step.nudge || 0) * 100);
         if (p !== 0) label = `${p > 0 ? '+' : ''}${p}`;
       } else if (this._paramMode === 'pitch') {

@@ -9,6 +9,7 @@
 
 import { cloneMasterFx } from '../audio/master-fx.js';
 import { clonePads, normalizePresetCategory, normalizeSoundCategory } from './presets.js';
+import { cloneSequencerState, serializeSequencerState } from './sequencer.js';
 
 const SYNC_CONFIG_KEY = 'quick-drum-github-sync';
 const MAX_PUBLIC_BYTES = 5 * 1024 * 1024; // 5 MB safety limit per drum one-shot
@@ -698,6 +699,7 @@ function normalizePublicPresets(list) {
       bpm: Number(item.bpm) || 116,
       pads: clonePads(item.pads),
       masterFx: cloneMasterFx(item.masterFx),
+      sequencer: cloneSequencerState(item.sequencer),
       publishedAt: item.publishedAt || 0,
       updatedAt: item.updatedAt || item.publishedAt || 0,
     }));
@@ -739,6 +741,7 @@ export async function publishPresetToGitHub({
   bpm = 116,
   pads,
   masterFx = null,
+  sequencer = null,
 }) {
   if (!isSyncConnected(config)) {
     throw new Error('GitHub sync not connected');
@@ -759,6 +762,7 @@ export async function publishPresetToGitHub({
     bpm: Number(bpm) || 116,
     pads: clonePads(pads),
     masterFx: cloneMasterFx(masterFx),
+    sequencer: serializeSequencerState(sequencer),
     publishedAt: now,
     updatedAt: now,
   };
