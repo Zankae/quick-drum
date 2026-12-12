@@ -54,6 +54,17 @@
       "color": "amber",
       "choke": "",
       "publishedAt": 1797022044392
+    },
+    {
+      "id": "pub_1797108089820_cxjo",
+      "name": "FOOTSTEP 1",
+      "shortLabel": "FOOTSTEP 1",
+      "category": "Perc",
+      "file": "sounds/pub_1797108089820_cxjo-footstep-1.wav",
+      "sha256": "9b23ca64c23a543121e3c79a317465e131d5ec3b1ee2a06af106ccc3b836b106",
+      "color": "amber",
+      "choke": "",
+      "publishedAt": 1797108091573
     }
   ]
 }
