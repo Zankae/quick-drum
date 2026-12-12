@@ -473,13 +473,55 @@ export class SequencerView {
   _bindEvents() {
     // Prevent iPadOS / iOS Safari double-tap-and-hold magnifier loupe ("förstoringsglas"),
     // text selection, and double-tap zoom across the entire sequencer page while preserving
-    // responsive button taps and native scroll only when track list / page tabs actually overflow.
+    // responsive single-click button taps across both iPadOS Safari and Android Chrome,
+    // plus native scroll only when track list / page tabs actually overflow.
     let lastTouchStartAt = 0;
     let tapBtn = null;
     let tapTouchId = null;
     let tapStartX = 0;
     let tapStartY = 0;
     let tapMoved = false;
+    let nativeClickHandledTap = false;
+    let suppressNativeClickUntil = 0;
+
+    // Android Chrome (Blink) can still dispatch a trusted native click after touchend even when
+    // touchstart called preventDefault(). Swallow that duplicate trusted click right after our
+    // synthetic touchend btn.click() so toggle buttons (Play/Pause, Metronome, Mute/Solo, etc.)
+    // never fire twice on phones while staying instant for rapid taps.
+    this.containerEl.addEventListener(
+      'click',
+      (e) => {
+        if (!e.isTrusted) return;
+        if (performance.now() <= suppressNativeClickUntil) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          suppressNativeClickUntil = 0;
+          return;
+        }
+        if (tapTouchId !== null) {
+          nativeClickHandledTap = true;
+        }
+      },
+      true
+    );
+
+    this.containerEl.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.pointerType !== 'touch') {
+          suppressNativeClickUntil = 0;
+        }
+      },
+      true
+    );
+
+    this.containerEl.addEventListener(
+      'keydown',
+      () => {
+        suppressNativeClickUntil = 0;
+      },
+      true
+    );
 
     this.containerEl.addEventListener(
       'touchstart',
@@ -502,13 +544,16 @@ export class SequencerView {
         if ((canScrollTracks || canScrollTabs) && e.touches.length === 1 && !isRapidRepeat) {
           tapBtn = null;
           tapTouchId = null;
+          nativeClickHandledTap = false;
+          suppressNativeClickUntil = 0;
           return;
         }
 
         e.preventDefault();
 
-        // Since preventDefault() on touchstart suppresses synthetic click events on iOS/Android,
-        // dispatch a clean single click on touchend for click-driven buttons.
+        // Since preventDefault() on touchstart suppresses synthetic click events on iOS/iPadOS,
+        // dispatch a clean single click on touchend for click-driven buttons (and block any
+        // duplicate native click Android Chrome may still synthesize).
         if (e.changedTouches.length === 1) {
           const btn = target?.closest?.('button');
           if (
@@ -523,9 +568,11 @@ export class SequencerView {
             tapStartX = t.clientX;
             tapStartY = t.clientY;
             tapMoved = false;
+            nativeClickHandledTap = false;
           } else {
             tapBtn = null;
             tapTouchId = null;
+            nativeClickHandledTap = false;
           }
         }
       },
@@ -557,10 +604,16 @@ export class SequencerView {
         if (e.changedTouches[i].identifier === tapTouchId) {
           const btn = tapBtn;
           const moved = tapMoved;
+          const alreadyClicked = nativeClickHandledTap;
           tapBtn = null;
           tapTouchId = null;
           tapMoved = false;
-          if (!cancelled && !moved && btn && !btn.disabled && btn.isConnected) {
+          nativeClickHandledTap = false;
+          if (!cancelled && !moved && !alreadyClicked && btn && !btn.disabled && btn.isConnected) {
+            if (e.cancelable) {
+              e.preventDefault();
+            }
+            suppressNativeClickUntil = performance.now() + 500;
             btn.click();
           }
           break;
@@ -568,7 +621,7 @@ export class SequencerView {
       }
     };
 
-    this.containerEl.addEventListener('touchend', (e) => endTouchTap(e, false), { passive: true });
+    this.containerEl.addEventListener('touchend', (e) => endTouchTap(e, false), { passive: false });
     this.containerEl.addEventListener('touchcancel', (e) => endTouchTap(e, true), { passive: true });
     this.containerEl.addEventListener('dblclick', (e) => e.preventDefault());
 

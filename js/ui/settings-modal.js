@@ -15,7 +15,7 @@
 import { ICONS } from './icons.js';
 
 const SETTINGS_STORAGE_KEY = 'quick-drum-settings';
-export const APP_BUILD_TAG = 'v29';
+export const APP_BUILD_TAG = 'v30';
 
 export const DEFAULT_SETTINGS = Object.freeze({
   velocityMode: 'dynamic', // 'dynamic' | 'fixed'
