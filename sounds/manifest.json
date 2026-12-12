@@ -65,6 +65,17 @@
       "color": "amber",
       "choke": "",
       "publishedAt": 1797108091573
+    },
+    {
+      "id": "pub_1797108371050_16ov",
+      "name": "FOOTSTEP 2",
+      "shortLabel": "FOOTSTEP 2",
+      "category": "Perc",
+      "file": "sounds/pub_1797108371050_16ov-footstep-2.wav",
+      "sha256": "1cd64403903292d8e33eddfca4b7c1bc770027d5d39eec911b24e44a3112a2e8",
+      "color": "amber",
+      "choke": "",
+      "publishedAt": 1797108373746
     }
   ]
 }
