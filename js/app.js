@@ -63,9 +63,9 @@ import { SyncModal } from './ui/sync-modal.js';
 import { TimelineRenderer } from './ui/timeline.js';
 
 const THEME_STORAGE_KEY = 'quick-drum-theme';
-const HOLD_DELAY_MS = 180;
-const HOLD_DRAG_UNLOCK_MS = 1000;
-const HOLD_EDIT_MS = 2000;
+const HOLD_DELAY_MS = 140;
+const HOLD_DRAG_UNLOCK_MS = 450;
+const HOLD_EDIT_MS = 900;
 const FX_HOLD_BYPASS_MS = 450;
 const TIMELINE_HOLD_SEQ_MS = 450;
 const HOLD_CIRCUMFERENCE = 113.1; // 2 * PI * 18
@@ -115,6 +115,7 @@ class QuickDrumApp {
     this._fxSavePending = false;
     this._seqSaveTimer = null;
     this._seqSavePending = false;
+    this._lastPublicSyncAt = 0;
 
     this.looper = new Looper({
       engine: this.engine,
@@ -409,7 +410,7 @@ class QuickDrumApp {
           ringProgress.style.strokeDashoffset = String(HOLD_CIRCUMFERENCE * (1 - progress));
         }
 
-        // Second half of 2-second hold (1000ms–2000ms): unlock drag-to-move / drag-to-trash
+        // Second half of hold (450ms–900ms): unlock drag-to-move / drag-to-trash with tactile buzz
         if (!holdState.dragUnlocked && elapsed >= HOLD_DRAG_UNLOCK_MS) {
           holdState.dragUnlocked = true;
           holdState.unlockX = holdState.curX;
@@ -473,13 +474,13 @@ class QuickDrumApp {
         const dx = e.clientX - holdState.startX;
         const dy = e.clientY - holdState.startY;
         if (dx * dx + dy * dy > 324) {
-          // Finger moved > 18px during first second; cancel hold
+          // Finger moved > 18px before drag unlock; cancel hold
           cancelHold();
         }
         return;
       }
 
-      // Second half of hold (1s–2s): intentional drag lifts the pad for reorder or trash
+      // Second half of hold (450ms–900ms): intentional drag lifts the pad for reorder or trash
       const udx = e.clientX - holdState.unlockX;
       const udy = e.clientY - holdState.unlockY;
       const sdx = e.clientX - holdState.startX;
@@ -1052,6 +1053,7 @@ class QuickDrumApp {
   }
 
   async syncPublicLibrary() {
+    this._lastPublicSyncAt = Date.now();
     const [sounds, presets] = await Promise.all([
       this.syncPublicSounds(),
       this.syncPublicPresets(),
@@ -1077,6 +1079,9 @@ class QuickDrumApp {
     if (Array.isArray(list)) {
       this.publicPresets = list;
       await saveMeta('cachedPublicPresets', list);
+      if (this._hydrated && !this._ensureActivePresetExists()) {
+        return list.length;
+      }
       this._renderPresetMenu();
       return list.length;
     }
@@ -2382,35 +2387,44 @@ class QuickDrumApp {
       this.hiddenPublicIds = new Set(hiddenIds);
     }
 
-    const savedMasterFx = await loadMeta('masterFx');
-    if (savedMasterFx && typeof savedMasterFx === 'object') {
-      this.masterFxState = cloneMasterFx(savedMasterFx);
-      this.engine.setMasterFx(this.masterFxState, true);
-      if (this.fxView) this.fxView.setState(this.masterFxState);
-      this._updateFxNavIndicator();
-    }
-
     const savedPresetId = await loadMeta('activePresetId');
     const workingKit = await loadMeta('workingKit');
     const savedDirty = await loadMeta('workingKitDirty');
+    const savedMasterFx = await loadMeta('masterFx');
     let migratedLegacyKit = false;
 
-    if (workingKit && Array.isArray(workingKit.pads) && workingKit.pads.length === 9) {
-      migratedLegacyKit = workingKit.pads.some((p) => p && p.sourceType === 'builtin');
-      this.pads = clonePads(workingKit.pads);
-      if (savedPresetId) this.activePresetId = savedPresetId;
-      if (workingKit.bpm) this.looper.setBpm(workingKit.bpm);
-      await this._decodeCustomPadSamples(this.pads);
-      this._renderPads();
-    }
+    const savedPresetExists =
+      !savedPresetId ||
+      savedPresetId === 'init' ||
+      this._getAllPresets().some((p) => p.id === savedPresetId);
 
-    if (
-      this.activePresetId === 'basic-drums' &&
-      !this.userPresets.some((p) => p.id === 'basic-drums') &&
-      !this.publicPresets.some((p) => p.id === 'basic-drums')
-    ) {
+    if (!savedPresetExists) {
+      // Previously active preset no longer exists (deleted locally or on another device) -> clean Init fallback
       this.activePresetId = 'init';
+      this.pads = createEmptyPads();
+      this.masterFxState = createDefaultMasterFx();
+      this.engine.setMasterFx(this.masterFxState, true);
+      if (this.fxView) this.fxView.setState(this.masterFxState);
+      this._updateFxNavIndicator();
+      this.looper.setBpm(116);
+      this._renderPads();
       migratedLegacyKit = true;
+    } else {
+      if (savedMasterFx && typeof savedMasterFx === 'object') {
+        this.masterFxState = cloneMasterFx(savedMasterFx);
+        this.engine.setMasterFx(this.masterFxState, true);
+        if (this.fxView) this.fxView.setState(this.masterFxState);
+        this._updateFxNavIndicator();
+      }
+
+      if (workingKit && Array.isArray(workingKit.pads) && workingKit.pads.length === 9) {
+        migratedLegacyKit = workingKit.pads.some((p) => p && p.sourceType === 'builtin');
+        this.pads = clonePads(workingKit.pads);
+        if (savedPresetId) this.activePresetId = savedPresetId;
+        if (workingKit.bpm) this.looper.setBpm(workingKit.bpm);
+        await this._decodeCustomPadSamples(this.pads);
+        this._renderPads();
+      }
     }
 
     const savedSeq = await loadMeta('workingSeq');
@@ -2427,10 +2441,16 @@ class QuickDrumApp {
     }
 
     const allEmpty = this.pads.every((p) => p.sourceType === 'empty');
-    const isDirty = this.activePresetId === 'init' && allEmpty ? false : Boolean(savedDirty);
+    const isDirty =
+      !savedPresetExists || (this.activePresetId === 'init' && allEmpty)
+        ? false
+        : Boolean(savedDirty);
     this._setPresetDirty(isDirty);
     if (migratedLegacyKit) {
       this._persistWorkingKit(isDirty, { immediate: true });
+      if (!savedPresetExists) {
+        this._persistMasterFx({ markDirty: false, immediate: true });
+      }
     }
     this._renderPresetMenu();
     if (this.editor.isOpen) {
@@ -2883,23 +2903,44 @@ class QuickDrumApp {
     this._showStatus('REMOVED');
 
     if (this.activePresetId === preset.id) {
-      this.activePresetId = 'init';
-      this.pads = createEmptyPads();
-      this.masterFxState = createDefaultMasterFx();
-      this.engine.setMasterFx(this.masterFxState, true);
-      if (this.fxView) this.fxView.setState(this.masterFxState);
-      this._updateFxNavIndicator();
-      this._setPresetDirty(false);
-      this._renderPads();
-      this._persistWorkingKit(false, { immediate: true });
-      this._persistMasterFx({ markDirty: false, immediate: true });
-      if (this.editor.isOpen) {
-        this.editor.refresh();
-      }
+      this._fallbackToInitPreset();
+      return;
     }
 
     this._renderPresetMenu();
     this._gcOrphanedSamples().catch(() => {});
+  }
+
+  _fallbackToInitPreset() {
+    this.activePresetId = 'init';
+    this.pads = createEmptyPads();
+    this.masterFxState = createDefaultMasterFx();
+    this.engine.setMasterFx(this.masterFxState, true);
+    if (this.fxView) this.fxView.setState(this.masterFxState);
+    this._updateFxNavIndicator();
+    if (this.looper.state === 'idle') {
+      this.looper.setBpm(116);
+    }
+    this._setPresetDirty(false);
+    this._renderPads();
+    this._renderPresetMenu();
+    this._persistWorkingKit(false, { immediate: true });
+    this._persistMasterFx({ markDirty: false, immediate: true });
+    if (this.editor.isOpen) {
+      this.editor.refresh();
+    }
+    this._gcOrphanedSamples().catch(() => {});
+  }
+
+  _ensureActivePresetExists() {
+    if (this._presetBusy || this._publishingPresetId) return true;
+    if (!this.activePresetId || this.activePresetId === 'init') return true;
+    const exists = this._getAllPresets().some((p) => p.id === this.activePresetId);
+    if (!exists) {
+      this._fallbackToInitPreset();
+      return false;
+    }
+    return true;
   }
 
   async loadPreset(presetId) {
@@ -3276,6 +3317,14 @@ class QuickDrumApp {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         this._flushPendingSaves();
+      } else if (
+        document.visibilityState === 'visible' &&
+        this._hydrated &&
+        !this._presetBusy &&
+        !this._publishingPresetId &&
+        Date.now() - this._lastPublicSyncAt > 4000
+      ) {
+        this.syncPublicLibrary().catch(() => {});
       }
     });
 

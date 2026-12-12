@@ -749,7 +749,7 @@ input:focus-visible {
   background: var(--pad-loaded-bg-active);
 }
 
-/* Halfway through 2s hold (1s–2s): Drag-to-Move / Trash unlocked */
+/* Halfway through hold (450ms–900ms): Drag-to-Move / Trash unlocked */
 .pad.is-drag-ready {
   transform: translateY(-2px) scale(1.022);
   border-color: color-mix(in srgb, var(--pad-led) 70%, var(--hairline-strong));
