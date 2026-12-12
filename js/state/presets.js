@@ -11,6 +11,8 @@ import { createDefaultMasterFx } from '../audio/master-fx.js';
 import { createDefaultSequencerState } from './sequencer.js';
 
 export const PAD_DISPLAY_NUMBERS = [7, 8, 9, 4, 5, 6, 1, 2, 3];
+export const MAX_SOUND_NAME_LEN = 64;
+export const MAX_PRESET_NAME_LEN = 64;
 
 export const SOUND_CATEGORIES = [
   'Kicks',

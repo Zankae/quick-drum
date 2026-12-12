@@ -28,6 +28,8 @@ import {
   getBuiltinPresets,
   inferSoundCategory,
   isPadPublic,
+  MAX_PRESET_NAME_LEN,
+  MAX_SOUND_NAME_LEN,
   normalizePresetCategory,
   normalizeSoundCategory,
   PAD_COLORS,
@@ -60,6 +62,7 @@ import {
 } from './state/storage.js';
 import { DrumSynthView } from './ui/drum-synth-view.js';
 import { ICONS } from './ui/icons.js';
+import { initAutoMarquee } from './ui/marquee-utils.js';
 import { MasterFxView } from './ui/master-fx-view.js';
 import { PadEditor } from './ui/pad-editor.js';
 import { SampleCombinerView } from './ui/sample-combiner-view.js';
@@ -150,6 +153,7 @@ class QuickDrumApp {
     this._initFx();
     this._initSequencer();
     this._initTimeline();
+    initAutoMarquee();
     this._bindGlobalEvents();
     this._renderPads();
     this._renderTransport({
@@ -204,6 +208,7 @@ class QuickDrumApp {
     this.presetUpdateRow = document.getElementById('preset-update-row');
     this.presetUpdateCat = document.getElementById('preset-update-cat');
     this.presetUpdateBtn = document.getElementById('preset-update-btn');
+    this.presetUpdateLabel = document.getElementById('preset-update-label');
     this.presetSaveInput = document.getElementById('preset-save-input');
     this.presetSaveCat = document.getElementById('preset-save-cat');
     this.presetSaveBtn = document.getElementById('preset-save-btn');
@@ -1622,7 +1627,7 @@ class QuickDrumApp {
             }));
 
           if (!pub) {
-            const cleanName = (p.name || 'DRUM').trim().slice(0, 18) || 'DRUM';
+            const cleanName = (p.name || 'DRUM').trim().slice(0, MAX_SOUND_NAME_LEN) || 'DRUM';
             pub = await publishSoundToGitHub({
               config,
               name: cleanName,
@@ -1724,7 +1729,7 @@ class QuickDrumApp {
         const isPublic = entry.visibility === 'public' || entry.sourceType === 'public';
 
         const baseOverrides = {
-          name: (entry.shortLabel || entry.name || 'SOUND').slice(0, 14).toUpperCase(),
+          name: (entry.name || entry.shortLabel || 'SOUND').slice(0, MAX_SOUND_NAME_LEN).toUpperCase(),
           sourceType: entry.sourceType,
           visibility: isPublic ? 'public' : 'private',
           sampleId:
@@ -1756,11 +1761,11 @@ class QuickDrumApp {
       onAddPadToLibrary: async (idx, category = null) => {
         const pad = this.pads[idx];
         if (!pad || pad.sourceType === 'empty') return;
-        const displayName = (pad.name || 'SOUND').trim().slice(0, 18);
+        const displayName = (pad.name || 'SOUND').trim().slice(0, MAX_SOUND_NAME_LEN);
         const entry = {
           id: `snd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           name: displayName,
-          shortLabel: displayName.slice(0, 14).toUpperCase(),
+          shortLabel: displayName.slice(0, MAX_SOUND_NAME_LEN).toUpperCase(),
           category: normalizeSoundCategory(category, displayName),
           sourceType: 'custom',
           visibility: 'private',
@@ -1887,8 +1892,8 @@ class QuickDrumApp {
 
           const entry = {
             id: `snd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            name: name.slice(0, 18),
-            shortLabel: name.slice(0, 14).toUpperCase(),
+            name: name.slice(0, MAX_SOUND_NAME_LEN),
+            shortLabel: name.slice(0, MAX_SOUND_NAME_LEN).toUpperCase(),
             category: normalizeSoundCategory(category, name),
             sourceType: 'custom',
             visibility: 'private',
@@ -1935,7 +1940,7 @@ class QuickDrumApp {
               publicEntry.sha256 || audioHash
             );
             this.pads[padIndex] = createDefaultPad(padIndex, {
-              name: name.slice(0, 14).toUpperCase(),
+              name: name.slice(0, MAX_SOUND_NAME_LEN).toUpperCase(),
               sourceType: 'public',
               visibility: 'public',
               sampleId: publicEntry.id,
@@ -1962,7 +1967,7 @@ class QuickDrumApp {
             }
 
             this.pads[padIndex] = createDefaultPad(padIndex, {
-              name: name.slice(0, 14).toUpperCase(),
+              name: name.slice(0, MAX_SOUND_NAME_LEN).toUpperCase(),
               sourceType: 'custom',
               visibility: 'private',
               sampleId,
@@ -2455,7 +2460,7 @@ class QuickDrumApp {
         .replace(/\.[^/.]+$/, '')
         .replace(/[_-]+/g, ' ')
         .trim()
-        .slice(0, 14)
+        .slice(0, MAX_SOUND_NAME_LEN)
         .toUpperCase() || 'SAMPLE';
 
       const existingColor = this.pads[padIndex]?.color || 'amber';
@@ -2993,7 +2998,8 @@ class QuickDrumApp {
       if (document.activeElement !== this.presetUpdateCat) {
         this.presetUpdateCat.value = normalizePresetCategory(active.category);
       }
-      this.presetUpdateBtn.textContent = `Save "${active.name}"`;
+      const updateLabelEl = this.presetUpdateLabel || this.presetUpdateBtn;
+      updateLabelEl.textContent = `Save "${active.name}"`;
       this.presetUpdateBtn.disabled = this._presetBusy;
       this.presetUpdateBtn.classList.toggle('is-dirty', this._presetDirty);
     } else {
@@ -3281,7 +3287,7 @@ class QuickDrumApp {
       let updatedOk = false;
       this._presetBusy = true;
       this.presetUpdateBtn.disabled = true;
-      this.presetUpdateBtn.textContent = 'Saving...';
+      (this.presetUpdateLabel || this.presetUpdateBtn).textContent = 'Saving...';
       try {
         const publicPads = await this._preparePadsForPublicPreset(this.pads, cfg);
         const updated = await publishPresetToGitHub({
@@ -3352,7 +3358,8 @@ class QuickDrumApp {
       this.presetSaveInput.focus();
       return;
     }
-    if (rawName.toLowerCase() === 'init') {
+    const cleanName = rawName.slice(0, MAX_PRESET_NAME_LEN);
+    if (cleanName.toLowerCase() === 'init') {
       this.presetSaveInput.focus();
       this._showStatus('RESERVED');
       return;
@@ -3362,12 +3369,12 @@ class QuickDrumApp {
 
     const category = normalizePresetCategory(this.presetSaveCat.value);
     const existing = this.userPresets.find(
-      (p) => p.name.toLowerCase() === rawName.toLowerCase()
+      (p) => p.name.toLowerCase() === cleanName.toLowerCase()
     );
     const id = existing ? existing.id : `user_${Date.now()}`;
     const preset = {
       id,
-      name: rawName.slice(0, 22),
+      name: cleanName,
       category,
       visibility: 'private',
       origin: 'local',
@@ -3405,7 +3412,8 @@ class QuickDrumApp {
       this.presetSaveInput.focus();
       return;
     }
-    if (rawName.toLowerCase() === 'init') {
+    const cleanName = rawName.slice(0, MAX_PRESET_NAME_LEN);
+    if (cleanName.toLowerCase() === 'init') {
       this.presetSaveInput.focus();
       this._showStatus('RESERVED');
       return;
@@ -3425,7 +3433,7 @@ class QuickDrumApp {
 
     const category = normalizePresetCategory(this.presetSaveCat.value);
     const existingPub = this.publicPresets.find(
-      (p) => p.name.toLowerCase() === rawName.toLowerCase()
+      (p) => p.name.toLowerCase() === cleanName.toLowerCase()
     );
 
     let publishedOk = false;
@@ -3437,7 +3445,7 @@ class QuickDrumApp {
       const published = await publishPresetToGitHub({
         config: cfg,
         id: existingPub ? existingPub.id : null,
-        name: rawName.slice(0, 22),
+        name: cleanName,
         category,
         bpm: this.looper.bpm,
         pads: publicPads,

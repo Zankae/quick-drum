@@ -8,7 +8,13 @@
  */
 
 import { cloneMasterFx } from '../audio/master-fx.js';
-import { clonePads, normalizePresetCategory, normalizeSoundCategory } from './presets.js';
+import {
+  clonePads,
+  MAX_PRESET_NAME_LEN,
+  MAX_SOUND_NAME_LEN,
+  normalizePresetCategory,
+  normalizeSoundCategory,
+} from './presets.js';
 import { cloneSequencerState, serializeSequencerState } from './sequencer.js';
 
 const SYNC_CONFIG_KEY = 'quick-drum-github-sync';
@@ -106,7 +112,7 @@ function slugify(name) {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
-      .slice(0, 28) || 'sound'
+      .slice(0, 48) || 'sound'
   );
 }
 
@@ -390,8 +396,10 @@ function normalizePublicEntries(list) {
     .filter((item) => item && item.id && item.file)
     .map((item) => ({
       id: item.id,
-      name: item.name || 'Sound',
-      shortLabel: (item.shortLabel || item.name || 'SOUND').slice(0, 14).toUpperCase(),
+      name: String(item.name || 'Sound').slice(0, MAX_SOUND_NAME_LEN),
+      shortLabel: String(item.name || item.shortLabel || 'SOUND')
+        .slice(0, MAX_SOUND_NAME_LEN)
+        .toUpperCase(),
       category: normalizeSoundCategory(item.category, item.name),
       sourceType: 'public',
       visibility: 'public',
@@ -524,7 +532,7 @@ export async function publishSoundToGitHub({
     return normalizePublicEntries([existing])[0];
   }
 
-  const cleanName = String(name || 'SOUND').trim().slice(0, 18) || 'SOUND';
+  const cleanName = String(name || 'SOUND').trim().slice(0, MAX_SOUND_NAME_LEN) || 'SOUND';
   const cleanCat = normalizeSoundCategory(category, cleanName);
   const id = `pub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const filePath = `sounds/${id}-${slugify(cleanName)}.wav`;
@@ -540,7 +548,7 @@ export async function publishSoundToGitHub({
   const manifestEntry = {
     id,
     name: cleanName,
-    shortLabel: cleanName.slice(0, 14).toUpperCase(),
+    shortLabel: cleanName.slice(0, MAX_SOUND_NAME_LEN).toUpperCase(),
     category: cleanCat,
     file: filePath,
     ...(audioHash ? { sha256: audioHash } : {}),
@@ -691,7 +699,7 @@ function normalizePublicPresets(list) {
     .filter((item) => item && item.id && Array.isArray(item.pads) && item.pads.length === 9)
     .map((item) => ({
       id: item.id,
-      name: String(item.name || 'Preset').slice(0, 22),
+      name: String(item.name || 'Preset').slice(0, MAX_PRESET_NAME_LEN),
       category: normalizePresetCategory(item.category),
       visibility: 'public',
       origin: 'github',
@@ -750,7 +758,7 @@ export async function publishPresetToGitHub({
     throw new Error('Invalid preset pad data');
   }
 
-  const cleanName = String(name || 'Preset').trim().slice(0, 22) || 'Preset';
+  const cleanName = String(name || 'Preset').trim().slice(0, MAX_PRESET_NAME_LEN) || 'Preset';
   const cleanCat = normalizePresetCategory(category);
   const presetId = id || `pub_kit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const now = Date.now();

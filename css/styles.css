@@ -392,7 +392,14 @@ input:focus-visible {
   color: var(--ink-primary);
   transition: border-color 150ms ease, background-color 150ms ease;
   min-width: 148px;
+  max-width: min(260px, 34vw);
   justify-content: space-between;
+}
+
+.preset-chevron {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -7865,3 +7872,179 @@ input:focus-visible {
     display: none;
   }
 }
+
+/* ==========================================================================
+   Long Names — Universal Auto-Scrolling Marquee & Pad Editor Title Display
+   ========================================================================== */
+
+.preset-trigger-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.preset-trigger-title > span:first-child {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.preset-dirty-dot {
+  flex: 0 0 auto;
+}
+
+.preset-item-name,
+.sound-item-name {
+  display: block;
+  min-width: 0;
+}
+
+.preset-update-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.preset-update-label {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pad-name {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.mini-pad-name {
+  display: block;
+  min-width: 0;
+}
+
+.sound-trigger-label {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.sound-confirm-text,
+.override-text {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.seq-track-name {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.seq-param-track-name {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 112px;
+}
+
+.layer-source-name,
+.picker-item-name {
+  display: block;
+}
+
+/* Pad Editor Header: Marquee Display Mode -> Tap to Edit Input */
+.editor-name-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 190px;
+  display: flex;
+  align-items: center;
+}
+
+.editor-name-display-btn {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  cursor: text;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .editor-name-display-btn:hover {
+    background: var(--bg-well);
+    border-color: var(--hairline-strong);
+  }
+}
+
+.editor-name-display-btn:focus-visible {
+  outline: none;
+  background: var(--bg-well);
+  border-color: var(--accent);
+}
+
+.editor-name-display {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-name-wrap.is-empty .editor-name-display {
+  color: var(--ink-muted);
+}
+
+.editor-name-wrap .editor-name-input {
+  display: none;
+  max-width: none;
+}
+
+.editor-name-wrap.is-editing .editor-name-display-btn {
+  display: none;
+}
+
+.editor-name-wrap.is-editing .editor-name-input {
+  display: block;
+}
+
+/* Compositor Marquee Track & Soft Right-Edge Feather */
+.qd-marquee-track {
+  display: inline-block;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.is-marquee {
+  text-overflow: clip !important;
+  text-align: left !important;
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 10px), transparent 100%);
+}
+
+@media (max-width: 680px) {
+  .preset-trigger {
+    max-width: 100%;
+  }
+
+  .editor-name-wrap {
+    max-width: none;
+  }
+}
+

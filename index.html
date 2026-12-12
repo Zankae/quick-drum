@@ -118,7 +118,9 @@
             </div>
             <div class="preset-update-row" id="preset-update-row" hidden>
               <select class="cat-select" id="preset-update-cat" aria-label="Active Preset Genre"></select>
-              <button type="button" id="preset-update-btn" class="preset-update-btn">Save Changes</button>
+              <button type="button" id="preset-update-btn" class="preset-update-btn">
+                <span class="preset-update-label" id="preset-update-label">Save Changes</span>
+              </button>
             </div>
             <div class="preset-divider"></div>
             <div class="preset-save-box">
@@ -127,7 +129,7 @@
                   type="text"
                   id="preset-save-input"
                   class="preset-save-input"
-                  maxlength="22"
+                  maxlength="64"
                   placeholder="Preset name"
                   autocomplete="off"
                   autocorrect="off"

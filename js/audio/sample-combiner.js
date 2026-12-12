@@ -25,7 +25,7 @@ import {
   evaluateEnvelopeAt,
   schedulePadVoice,
 } from './engine.js';
-import { createDefaultPad } from '../state/presets.js';
+import { createDefaultPad, MAX_SOUND_NAME_LEN } from '../state/presets.js';
 
 const MAX_LAYER_SEC = 10.0;
 const MAX_TOTAL_SEC = 10.5;
@@ -87,16 +87,17 @@ export function suggestCombinedName(layerA, layerB) {
 
   if (a && b) {
     if (a === b) {
-      return `${a.slice(0, 13).trim()} X2`.slice(0, 18);
+      return `${a.slice(0, MAX_SOUND_NAME_LEN - 3).trim()} X2`.slice(0, MAX_SOUND_NAME_LEN);
     }
     const full = `${a} + ${b}`;
-    if (full.length <= 18) return full;
-    const partA = a.slice(0, 7).trim();
-    const partB = b.slice(0, 7).trim();
-    return `${partA} + ${partB}`.slice(0, 18);
+    if (full.length <= MAX_SOUND_NAME_LEN) return full;
+    const half = Math.floor((MAX_SOUND_NAME_LEN - 3) / 2);
+    const partA = a.slice(0, half).trim();
+    const partB = b.slice(0, half).trim();
+    return `${partA} + ${partB}`.slice(0, MAX_SOUND_NAME_LEN);
   }
-  if (a) return `${a.slice(0, 14).trim()} MIX`.slice(0, 18);
-  if (b) return `${b.slice(0, 14).trim()} MIX`.slice(0, 18);
+  if (a) return `${a.slice(0, MAX_SOUND_NAME_LEN - 4).trim()} MIX`.slice(0, MAX_SOUND_NAME_LEN);
+  if (b) return `${b.slice(0, MAX_SOUND_NAME_LEN - 4).trim()} MIX`.slice(0, MAX_SOUND_NAME_LEN);
   return 'LAYER DRUM';
 }
 

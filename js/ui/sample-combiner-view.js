@@ -25,6 +25,7 @@ import {
 } from '../audio/sample-combiner.js';
 import {
   isPadPublic,
+  MAX_SOUND_NAME_LEN,
   normalizeSoundCategory,
   PAD_COLORS,
   PAD_DISPLAY_NUMBERS,
@@ -1211,7 +1212,7 @@ export class SampleCombinerView {
     const prev = this.state.layers[layerIdx];
     const next = createDefaultLayer(prev.id, {
       enabled: true,
-      name: (name || 'SAMPLE').trim().slice(0, 18).toUpperCase(),
+      name: (name || 'SAMPLE').trim().slice(0, MAX_SOUND_NAME_LEN).toUpperCase(),
       sourceKind,
       sourceBadge,
       isPublicSource: Boolean(isPublicSource),
@@ -1250,7 +1251,7 @@ export class SampleCombinerView {
           .replace(/\.[^/.]+$/, '')
           .replace(/[_-]+/g, ' ')
           .trim()
-          .slice(0, 18)
+          .slice(0, MAX_SOUND_NAME_LEN)
           .toUpperCase() || 'UPLOAD';
 
       this._assignBufferToLayer(layerIdx, {
@@ -1301,7 +1302,7 @@ export class SampleCombinerView {
         : rawBuf;
       this._assignBufferToLayer(layerIdx, {
         buffer: baked || rawBuf,
-        name: entry.shortLabel || entry.name || 'SOUND',
+        name: entry.name || entry.shortLabel || 'SOUND',
         sourceKind: isPublic ? 'public' : 'private',
         sourceBadge: isPublic ? 'PUBLIC' : 'PRIVATE',
         isPublicSource: isPublic,

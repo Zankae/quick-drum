@@ -10,6 +10,7 @@
 import {
   inferSoundCategory,
   isPadPublic,
+  MAX_SOUND_NAME_LEN,
   PAD_COLORS,
   PAD_DISPLAY_NUMBERS,
   SOUND_CATEGORIES,
@@ -53,7 +54,7 @@ export class SoundSaveModal {
             type="text"
             id="sound-save-name"
             class="save-name-input"
-            maxlength="18"
+            maxlength="${MAX_SOUND_NAME_LEN}"
             placeholder="SOUND NAME"
             autocomplete="off"
             autocorrect="off"
@@ -210,7 +211,7 @@ export class SoundSaveModal {
     return (
       (this.saveNameInput.value || fallback)
         .trim()
-        .slice(0, 18)
+        .slice(0, MAX_SOUND_NAME_LEN)
         .toUpperCase() || fallback
     );
   }
@@ -221,7 +222,9 @@ export class SoundSaveModal {
     if (!buf) return false;
 
     this._clearPendingOverride();
-    const cleanName = (defaultName || fallbackName).trim().slice(0, 18).toUpperCase() || fallbackName;
+    const cleanName =
+      (defaultName || fallbackName).trim().slice(0, MAX_SOUND_NAME_LEN).toUpperCase() ||
+      fallbackName;
     this.saveNameInput.value = cleanName;
     this.saveCategorySelect.value = inferSoundCategory(cleanName);
     this._renderMiniPadGrid();

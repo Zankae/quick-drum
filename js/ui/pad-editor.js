@@ -8,6 +8,7 @@
 import { computeEnvelopeParams, evaluateEnvelopeAt } from '../audio/engine.js';
 import {
   inferSoundCategory,
+  MAX_SOUND_NAME_LEN,
   normalizeSoundCategory,
   PAD_COLORS,
   PAD_DISPLAY_NUMBERS,
@@ -173,7 +174,7 @@ export class PadEditor {
 
   _buildDOM() {
     this.backdropEl.innerHTML = `
-      <div class="editor-sheet" role="dialog" aria-modal="true" aria-labelledby="editor-name-input">
+      <div class="editor-sheet" role="dialog" aria-modal="true" aria-labelledby="editor-name-display">
         <div class="editor-header">
           <div class="editor-id-group">
             <span class="editor-pad-badge" id="editor-pad-badge" role="img" aria-label="Pad position">
@@ -183,20 +184,30 @@ export class PadEditor {
                 <span></span><span></span><span></span>
               </span>
             </span>
-            <input
-              type="text"
-              id="editor-name-input"
-              class="editor-name-input"
-              maxlength="14"
-              placeholder="EMPTY"
-              autocomplete="off"
-              autocorrect="off"
-              spellcheck="false"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              data-bwignore="true"
-              data-form-type="other"
-            />
+            <div class="editor-name-wrap" id="editor-name-wrap">
+              <button
+                type="button"
+                class="editor-name-display-btn"
+                id="editor-name-display-btn"
+                aria-label="Rename pad"
+              >
+                <span class="editor-name-display" id="editor-name-display">EMPTY</span>
+              </button>
+              <input
+                type="text"
+                id="editor-name-input"
+                class="editor-name-input"
+                maxlength="${MAX_SOUND_NAME_LEN}"
+                placeholder="EMPTY"
+                autocomplete="off"
+                autocorrect="off"
+                spellcheck="false"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                data-form-type="other"
+              />
+            </div>
             <span class="vis-tag is-hidden" id="editor-vis-tag"></span>
           </div>
           <div class="editor-header-actions">
@@ -295,6 +306,9 @@ export class PadEditor {
     this.sheetEl = this.backdropEl.querySelector('.editor-sheet');
     this.badgeEl = this.backdropEl.querySelector('#editor-pad-badge');
     this.badgeCells = Array.from(this.badgeEl.querySelectorAll('.editor-pad-grid span'));
+    this.nameWrap = this.backdropEl.querySelector('#editor-name-wrap');
+    this.nameDisplayBtn = this.backdropEl.querySelector('#editor-name-display-btn');
+    this.nameDisplay = this.backdropEl.querySelector('#editor-name-display');
     this.nameInput = this.backdropEl.querySelector('#editor-name-input');
     this.visTagEl = this.backdropEl.querySelector('#editor-vis-tag');
     this.auditionBtn = this.backdropEl.querySelector('#editor-audition-btn');
@@ -462,6 +476,10 @@ export class PadEditor {
     window.addEventListener('keydown', (e) => {
       if (!this.isOpen) return;
       if (e.key === 'Escape') {
+        if (document.activeElement === this.nameInput) {
+          this.nameInput.blur();
+          return;
+        }
         if (this.soundPopover.classList.contains('is-open')) {
           this._closeSoundPopover();
         } else {
@@ -478,9 +496,27 @@ export class PadEditor {
       }
     });
 
+    this.nameDisplayBtn.addEventListener('click', () => {
+      this._closeSoundPopover();
+      this._startEditingName();
+    });
+
     this.nameInput.addEventListener('input', () => {
       if (this.padIndex === null) return;
-      this._applyPadPatch({ name: this.nameInput.value.toUpperCase() }, { redrawWave: false });
+      const nextName = this.nameInput.value.slice(0, MAX_SOUND_NAME_LEN).toUpperCase();
+      this._syncNameDisplay(nextName);
+      this._applyPadPatch({ name: nextName }, { redrawWave: false });
+    });
+
+    this.nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.nameInput.blur();
+      }
+    });
+
+    this.nameInput.addEventListener('blur', () => {
+      this._stopEditingName();
     });
 
     this.auditionBtn.addEventListener('click', () => {
@@ -873,10 +909,34 @@ export class PadEditor {
     this.refresh({ redrawWave, rebuildSoundMenu });
   }
 
+  _syncNameDisplay(rawName) {
+    const clean = (rawName || '').trim();
+    const isEmpty = clean.length === 0;
+    this.nameWrap.classList.toggle('is-empty', isEmpty);
+    this.nameDisplay.textContent = isEmpty ? 'EMPTY' : clean;
+  }
+
+  _startEditingName() {
+    if (this.padIndex === null) return;
+    this.nameWrap.classList.add('is-editing');
+    this.nameInput.focus();
+    try {
+      const len = this.nameInput.value.length;
+      this.nameInput.setSelectionRange(len, len);
+    } catch (_) {}
+  }
+
+  _stopEditingName() {
+    this.nameWrap.classList.remove('is-editing');
+    const pad = this.padIndex !== null ? this.getPad(this.padIndex) : null;
+    this._syncNameDisplay(pad ? pad.name : this.nameInput.value.toUpperCase());
+  }
+
   open(padIndex) {
     this.padIndex = padIndex;
     this.isOpen = true;
     this._closeSoundPopover();
+    this.nameWrap.classList.remove('is-editing');
     this.backdropEl.classList.add('is-open');
     this.backdropEl.setAttribute('aria-hidden', 'false');
     this.refresh();
@@ -887,6 +947,10 @@ export class PadEditor {
     this.isOpen = false;
     this.padIndex = null;
     this._closeSoundPopover();
+    if (document.activeElement === this.nameInput) {
+      this.nameInput.blur();
+    }
+    this.nameWrap.classList.remove('is-editing');
     this.backdropEl.classList.remove('is-open');
     this.backdropEl.setAttribute('aria-hidden', 'true');
   }
@@ -906,6 +970,7 @@ export class PadEditor {
 
     if (document.activeElement !== this.nameInput) {
       this.nameInput.value = pad.name || '';
+      this._syncNameDisplay(pad.name || '');
     }
 
     if (pad.sourceType === 'empty') {
