@@ -76,6 +76,17 @@
       "color": "amber",
       "choke": "",
       "publishedAt": 1797108373746
+    },
+    {
+      "id": "pub_1797108427967_w11z",
+      "name": "FOOTSTEP 3",
+      "shortLabel": "FOOTSTEP 3",
+      "category": "Perc",
+      "file": "sounds/pub_1797108427967_w11z-footstep-3.wav",
+      "sha256": "f23b1e0a8defe6bea24729fce1ded1a11854579dc1685ebea67fd637c8bd041d",
+      "color": "amber",
+      "choke": "",
+      "publishedAt": 1797108429646
     }
   ]
 }
