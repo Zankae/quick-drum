@@ -56,7 +56,12 @@ export class SoundSaveModal {
             maxlength="18"
             placeholder="SOUND NAME"
             autocomplete="off"
+            autocorrect="off"
             spellcheck="false"
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-bwignore="true"
+            data-form-type="other"
           />
           <select class="cat-select is-modal" id="sound-save-category" aria-label="Sound Category">
             ${SOUND_CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join('')}

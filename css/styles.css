@@ -3675,6 +3675,11 @@ input:focus-visible {
   color: var(--ink-primary);
 }
 
+.sync-input.is-masked {
+  -webkit-text-security: disc;
+  text-security: disc;
+}
+
 .sync-input:focus {
   border-color: var(--accent);
 }

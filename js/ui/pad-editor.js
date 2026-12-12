@@ -190,7 +190,12 @@ export class PadEditor {
               maxlength="14"
               placeholder="EMPTY"
               autocomplete="off"
+              autocorrect="off"
               spellcheck="false"
+              data-lpignore="true"
+              data-1p-ignore="true"
+              data-bwignore="true"
+              data-form-type="other"
             />
             <span class="vis-tag is-hidden" id="editor-vis-tag"></span>
           </div>

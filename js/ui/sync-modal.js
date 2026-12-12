@@ -56,11 +56,35 @@ export class SyncModal {
             <div class="sync-field-row">
               <label class="sync-field">
                 <span class="sync-label">REPO</span>
-                <input type="text" class="sync-input" id="sync-repo-input" autocomplete="off" spellcheck="false" />
+                <input
+                  type="text"
+                  class="sync-input"
+                  id="sync-repo-input"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
+                  data-form-type="other"
+                />
               </label>
               <label class="sync-field is-branch">
                 <span class="sync-label">BRANCH</span>
-                <input type="text" class="sync-input" id="sync-branch-input" autocomplete="off" spellcheck="false" />
+                <input
+                  type="text"
+                  class="sync-input"
+                  id="sync-branch-input"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
+                  data-form-type="other"
+                />
               </label>
             </div>
 
@@ -75,12 +99,18 @@ export class SyncModal {
                 >Create token ↗</a>
               </div>
               <input
-                type="password"
-                class="sync-input"
+                type="text"
+                class="sync-input is-masked"
                 id="sync-token-input"
                 placeholder="github_pat_..."
                 autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
                 spellcheck="false"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                data-form-type="other"
               />
               <span class="sync-hint">Fine-grained PAT · Repository: quick-drum · Contents: Read &amp; write</span>
             </label>
@@ -205,8 +235,12 @@ export class SyncModal {
 
     this.repoInput.value = cfg.repo;
     this.branchInput.value = cfg.branch;
-    if (document.activeElement !== this.tokenInput) {
-      this.tokenInput.value = cfg.token;
+    if (this.isOpen) {
+      if (document.activeElement !== this.tokenInput) {
+        this.tokenInput.value = cfg.token;
+      }
+    } else {
+      this.tokenInput.value = '';
     }
 
     this.ledEl.classList.toggle('is-connected', connected);
@@ -218,14 +252,15 @@ export class SyncModal {
   open({ onConnected = null } = {}) {
     this._onConnectedCallback = onConnected;
     this._setFeedback('');
-    this.refresh();
     this.backdropEl.classList.add('is-open');
     this.backdropEl.setAttribute('aria-hidden', 'false');
+    this.refresh();
   }
 
   close() {
     this._onConnectedCallback = null;
     this.backdropEl.classList.remove('is-open');
     this.backdropEl.setAttribute('aria-hidden', 'true');
+    this.tokenInput.value = '';
   }
 }
