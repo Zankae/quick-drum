@@ -1706,7 +1706,11 @@ class QuickDrumApp {
         const pad = this.pads[idx];
         const buf = this.getPadBuffer(idx);
         if (pad && buf) {
-          this.engine.triggerPad(pad, buf, null, 1);
+          if (this._editorAuditionHandle) {
+            this._editorAuditionHandle.chokeAt(this.engine.currentTime);
+            this._editorAuditionHandle = null;
+          }
+          this._editorAuditionHandle = this.engine.triggerPad(pad, buf, null, 1);
           this._flashPad(idx, 0);
         }
       },

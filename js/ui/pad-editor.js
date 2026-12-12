@@ -362,9 +362,11 @@ export class PadEditor {
     let pointerId = null;
     let startY = 0;
     let startNorm = 0;
+    let didMove = false;
     let lastTapTime = 0;
 
-    dial.addEventListener('pointerdown', (e) => {
+    // Bind on entire knob cell (matching Drum Synth & Sample Combiner) for effortless touch control
+    cell.addEventListener('pointerdown', (e) => {
       if (this.padIndex === null) return;
       e.preventDefault();
       e.stopPropagation();
@@ -385,22 +387,25 @@ export class PadEditor {
       pointerId = e.pointerId;
       startY = e.clientY;
       startNorm = valueToNorm(spec, pad[spec.key] ?? spec.defaultVal);
+      didMove = false;
       try {
-        dial.setPointerCapture(pointerId);
+        cell.setPointerCapture(pointerId);
       } catch (_) {}
       dial.classList.add('is-dragging');
       cell.classList.add('is-dragging');
     });
 
-    dial.addEventListener('pointermove', (e) => {
+    cell.addEventListener('pointermove', (e) => {
       if (pointerId !== e.pointerId || this.padIndex === null) return;
       e.preventDefault();
       const dy = startY - e.clientY;
+      if (Math.abs(dy) > 2) didMove = true;
       const sensitivity = e.shiftKey ? 340 : 175;
       const nextNorm = Math.max(0, Math.min(1, startNorm + dy / sensitivity));
       const nextVal = normToValue(spec, nextNorm);
       const pad = this.getPad(this.padIndex);
       if (pad && pad[spec.key] === nextVal) return;
+      didMove = true;
       this._applyPadPatch({ [spec.key]: nextVal }, { knobKey: spec.key });
     });
 
@@ -409,10 +414,13 @@ export class PadEditor {
       pointerId = null;
       dial.classList.remove('is-dragging');
       cell.classList.remove('is-dragging');
+      if (didMove && this.padIndex !== null) {
+        this.onAuditionPad(this.padIndex);
+      }
     };
 
-    dial.addEventListener('pointerup', endDrag);
-    dial.addEventListener('pointercancel', endDrag);
+    cell.addEventListener('pointerup', endDrag);
+    cell.addEventListener('pointercancel', endDrag);
 
     // Keyboard fine adjust
     dial.addEventListener('keydown', (e) => {
@@ -424,11 +432,13 @@ export class PadEditor {
       else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') delta = -0.04;
       else if (e.key === 'Backspace' || e.key === 'Delete') {
         this._applyPadPatch({ [spec.key]: spec.defaultVal }, { knobKey: spec.key });
+        this.onAuditionPad(this.padIndex);
         return;
       } else return;
       e.preventDefault();
       const cur = valueToNorm(spec, pad[spec.key] ?? spec.defaultVal);
       this._applyPadPatch({ [spec.key]: normToValue(spec, cur + delta) }, { knobKey: spec.key });
+      this.onAuditionPad(this.padIndex);
     });
   }
 
@@ -445,11 +455,20 @@ export class PadEditor {
     this.closeBtn.addEventListener('click', () => this.close());
 
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.isOpen) {
+      if (!this.isOpen) return;
+      if (e.key === 'Escape') {
         if (this.soundPopover.classList.contains('is-open')) {
           this._closeSoundPopover();
         } else {
           this.close();
+        }
+        return;
+      }
+      if (e.code === 'Space' && !e.repeat) {
+        const tag = document.activeElement?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && this.padIndex !== null) {
+          e.preventDefault();
+          this.onAuditionPad(this.padIndex);
         }
       }
     });
