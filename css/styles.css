@@ -5983,7 +5983,7 @@ input:focus-visible {
 .settings-sheet {
   --hd-green: #34C77B;
   width: min(460px, 100%);
-  max-height: min(88dvh, 760px);
+  max-height: min(92dvh, 780px);
   display: flex;
   flex-direction: column;
   background: var(--bg-surface);
@@ -6001,7 +6001,7 @@ input:focus-visible {
 
 .settings-sheet.is-help-page {
   width: min(640px, 100%);
-  max-height: min(90dvh, 840px);
+  max-height: min(92dvh, 840px);
 }
 
 [data-theme="light"] .settings-sheet {
@@ -6015,9 +6015,14 @@ input:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--hairline);
   background: color-mix(in srgb, var(--bg-elevated) 55%, var(--bg-surface));
+}
+
+.settings-header .icon-btn {
+  width: 32px;
+  height: 32px;
 }
 
 .settings-head-left {
@@ -6104,8 +6109,8 @@ input:focus-visible {
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px;
+  gap: 8px;
+  padding: 10px 12px;
 }
 
 /* Prominent Hardware Yellow HELP Button */
@@ -6115,7 +6120,7 @@ input:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 9px 12px;
   border-radius: var(--radius-md);
   background: linear-gradient(180deg, #F5CA46 0%, #E5B322 100%);
   border: 1px solid rgba(255, 232, 138, 0.55);
@@ -6176,8 +6181,8 @@ input:focus-visible {
 .settings-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 5px;
+  padding: 8px 10px;
   border-radius: var(--radius-md);
   background: var(--bg-well);
   border: 1px solid var(--hairline);
@@ -6185,7 +6190,7 @@ input:focus-visible {
 
 .settings-section-title {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.12em;
   color: var(--ink-muted);
@@ -6196,31 +6201,33 @@ input:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 5px 0;
+  padding: 4px 0;
   border-top: 1px solid color-mix(in srgb, var(--hairline) 75%, transparent);
 }
 
 .settings-row:first-of-type {
   border-top: none;
-  padding-top: 2px;
+  padding-top: 1px;
 }
 
 .settings-row-info {
   display: flex;
   flex-direction: column;
-  gap: 1.5px;
+  gap: 1px;
   min-width: 0;
 }
 
 .settings-row-name {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
+  line-height: 1.25;
   color: var(--ink-primary);
 }
 
 .settings-row-hint {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 9px;
+  line-height: 1.2;
   color: var(--ink-muted);
 }
 
@@ -6236,8 +6243,8 @@ input:focus-visible {
 }
 
 .settings-seg-btn {
-  height: 26px;
-  min-width: 40px;
+  height: 24px;
+  min-width: 38px;
   padding: 0 8px;
   border-radius: 6px;
   font-family: var(--font-mono);
@@ -6275,8 +6282,8 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 7px 4px;
+  gap: 1px;
+  padding: 5px 4px;
   border-radius: 8px;
   background: var(--bg-surface);
   border: 1px solid var(--hairline);
@@ -6284,7 +6291,7 @@ input:focus-visible {
 
 .settings-stat-val {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
@@ -6302,11 +6309,11 @@ input:focus-visible {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  margin-top: 2px;
+  margin-top: 1px;
 }
 
 .settings-action-btn {
-  height: 34px;
+  height: 31px;
   padding: 0 10px;
   border-radius: 9px;
   background: var(--btn-bg);

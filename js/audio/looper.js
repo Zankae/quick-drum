@@ -513,17 +513,17 @@ export class Looper {
       return;
     }
 
-    // Idle with no loop: toggle standalone metronome if metronome is enabled
+    // Idle with no loop: toggle standalone metronome ONLY if metronome is already enabled
     if (this.state === 'idle') {
       if (this._metroRunning) {
         this._metroRunning = false;
         this._cancelMetronomeOutput();
         this._stopTimer();
-      } else {
-        this.metronomeEnabled = true;
+        this._emit();
+      } else if (this.metronomeEnabled) {
         this._startStandaloneMetronome();
+        this._emit();
       }
-      this._emit();
     }
   }
 
