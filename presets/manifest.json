@@ -5,7 +5,7 @@
       "id": "pub_kit_1797035968890_l3pa",
       "name": "Good chop",
       "category": "Hip-Hop",
-      "bpm": 85,
+      "bpm": 78,
       "pads": [
         {
           "index": 0,
@@ -273,8 +273,52 @@
           "preDelay": 0.012
         }
       },
+      "sequencer": {
+        "activeSlot": "A",
+        "patterns": {
+          "A": {
+            "bars": 1,
+            "swing": 50,
+            "tracks": {
+              "6": {
+                "0": {
+                  "vel": 0.999
+                },
+                "2": {
+                  "vel": 0.994,
+                  "nudge": -0.1853
+                },
+                "8": {
+                  "vel": 0.981,
+                  "nudge": -0.2286
+                },
+                "9": {
+                  "vel": 0.993,
+                  "nudge": -0.5636
+                },
+                "10": {
+                  "vel": 0.978,
+                  "nudge": 0.2234
+                }
+              },
+              "7": {
+                "12": {
+                  "vel": 0.989,
+                  "nudge": 0.0381
+                }
+              },
+              "8": {
+                "4": {
+                  "vel": 0.999,
+                  "nudge": 0.1558
+                }
+              }
+            }
+          }
+        }
+      },
       "publishedAt": 1797035968890,
-      "updatedAt": 1797035968890
+      "updatedAt": 1797085395030
     }
   ]
 }
