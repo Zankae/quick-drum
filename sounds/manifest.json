@@ -87,6 +87,17 @@
       "color": "amber",
       "choke": "",
       "publishedAt": 1797108429646
+    },
+    {
+      "id": "pub_1797108476710_vpcq",
+      "name": "FOOTSTEP 4",
+      "shortLabel": "FOOTSTEP 4",
+      "category": "Perc",
+      "file": "sounds/pub_1797108476710_vpcq-footstep-4.wav",
+      "sha256": "45e4f193f1fdda1f2a02f7c07961d4491440b8bb1ad0ad8ae9932caa4a7f8150",
+      "color": "amber",
+      "choke": "",
+      "publishedAt": 1797108481877
     }
   ]
 }
