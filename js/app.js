@@ -10,8 +10,10 @@ import { cloneMasterFx, createDefaultMasterFx } from './audio/master-fx.js';
 import {
   downloadWavBlob,
   encodeAudioBufferToWavBlob,
+  hasPadSoundEdits,
   renderLoopToAudioBuffer,
   renderLoopToWav,
+  renderPadToAudioBuffer,
 } from './audio/wav-export.js';
 import {
   computeAudioHash,
@@ -1756,6 +1758,13 @@ class QuickDrumApp {
       getPadBuffer: (idx) => this.getPadBuffer(idx),
       getSoundLibrary: () => this.getMergedSoundLibrary(),
       isSyncConnected: () => isSyncConnected(loadSyncConfig()),
+      isOverlayOpen: () =>
+        Boolean(
+          this.soundSaveModal?.isOpen ||
+            this.beatExportModal?.isOpen ||
+            this.syncModal?.isOpen ||
+            this.settingsModal?.isOpen
+        ),
       onUpdatePad: (idx, patch) => {
         Object.assign(this.pads[idx], patch);
         this._renderSinglePad(idx);
@@ -1777,6 +1786,9 @@ class QuickDrumApp {
       onImportFile: async (idx, file) => {
         await this.engine.unlock();
         await this.importSampleFile(idx, file);
+      },
+      onOpenSaveModal: async (idx) => {
+        await this._openPadSaveModal(idx);
       },
       onSelectLibrarySound: async (idx, entry) => {
         await this.engine.unlock();
@@ -1812,44 +1824,6 @@ class QuickDrumApp {
         }
         this._persistWorkingKit(true, { immediate: true });
         this._gcOrphanedSamples().catch(() => {});
-      },
-      onAddPadToLibrary: async (idx, category = null) => {
-        const pad = this.pads[idx];
-        if (!pad || pad.sourceType === 'empty') return;
-        const displayName = (pad.name || 'SOUND').trim().slice(0, MAX_SOUND_NAME_LEN);
-        const entry = {
-          id: `snd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          name: displayName,
-          shortLabel: displayName.slice(0, MAX_SOUND_NAME_LEN).toUpperCase(),
-          category: normalizeSoundCategory(category, displayName),
-          sourceType: 'custom',
-          visibility: 'private',
-          origin: 'local',
-          sampleId: pad.sampleId || null,
-          file: null,
-          color: pad.color || 'amber',
-          choke: pad.choke || '',
-          params: {
-            trimStart: pad.trimStart,
-            trimEnd: pad.trimEnd,
-            attack: pad.attack,
-            hold: pad.hold,
-            decay: pad.decay,
-            gain: pad.gain,
-            pan: pad.pan,
-            tune: pad.tune,
-            filter: pad.filter,
-            resonance: pad.resonance,
-            drive: pad.drive,
-            crush: pad.crush,
-            reverb: pad.reverb,
-            echo: pad.echo,
-            reverse: pad.reverse,
-          },
-        };
-        this.localSoundLibrary = [...this.localSoundLibrary, entry];
-        await saveMeta('soundLibrary', this.localSoundLibrary);
-        this._showStatus('SAVED');
       },
       onPublishLibrarySound: async (entry) => {
         await this._publishPrivateLibraryEntry(entry);
@@ -1894,6 +1868,37 @@ class QuickDrumApp {
     };
   }
 
+  async _openPadSaveModal(padIndex) {
+    const pad = this.pads[padIndex];
+    const rawBuf = this.getPadBuffer(padIndex);
+    if (!pad || pad.sourceType === 'empty' || !rawBuf || !this.soundSaveModal) return;
+
+    const hasEdits = hasPadSoundEdits(pad);
+    let renderedBuf = rawBuf;
+
+    if (hasEdits) {
+      await this.engine.unlock();
+      renderedBuf = await renderPadToAudioBuffer({
+        pad,
+        buffer: rawBuf,
+        bpm: this.looper.bpm,
+        sampleRate: this.engine.ctx?.sampleRate || rawBuf.sampleRate || 44100,
+      });
+    }
+
+    const num = PAD_DISPLAY_NUMBERS[padIndex] ?? padIndex + 1;
+    const fallbackName = `PAD ${String(num).padStart(2, '0')}`;
+    const defaultName = (pad.name || '').trim() || fallbackName;
+
+    this.soundSaveModal.open({
+      getBuffer: () => renderedBuf,
+      defaultName,
+      fallbackName,
+      padSectionLabel: 'RESAMPLE TO PAD',
+      padSectionMeta: hasEdits ? 'BAKES TRIM & FX' : 'COPIES TO PAD',
+    });
+  }
+
   _initSoundSaveModal() {
     this.soundSaveModal = new SoundSaveModal({
       backdropEl: this.synthSaveBackdrop,
@@ -1921,6 +1926,7 @@ class QuickDrumApp {
             (await this._findExistingPublicSound(audioHash, { params: null, matchName: name }));
           if (existingPublic) {
             this._showStatus('SAVED');
+            if (this.editor && this.editor.isOpen) this.editor.refresh({ rebuildSoundMenu: true });
             return { publicEntry: existingPublic, localSampleId: null };
           }
 
@@ -1931,6 +1937,7 @@ class QuickDrumApp {
           });
           if (existingPrivate) {
             this._showStatus('SAVED');
+            if (this.editor && this.editor.isOpen) this.editor.refresh({ rebuildSoundMenu: true });
             return { localSampleId: existingPrivate.sampleId, publicEntry: null };
           }
 
@@ -1941,8 +1948,13 @@ class QuickDrumApp {
               sha256: audioHash,
             });
             sampleId = stored.sampleId;
-          } else if (audioHash) {
-            this._sampleHashCache.set(sampleId, audioHash);
+          } else {
+            if (!this.customBuffers.has(sampleId)) {
+              this.customBuffers.set(sampleId, audioBuffer);
+            }
+            if (audioHash) {
+              this._sampleHashCache.set(sampleId, audioHash);
+            }
           }
 
           const entry = {
@@ -1960,6 +1972,9 @@ class QuickDrumApp {
           };
           this.localSoundLibrary = [...this.localSoundLibrary, entry];
           await saveMeta('soundLibrary', this.localSoundLibrary);
+          if (this.editor && this.editor.isOpen) {
+            this.editor.refresh({ rebuildSoundMenu: true });
+          }
           this._showStatus('SAVED');
           return { localSampleId: sampleId, publicEntry: null };
         } finally {
@@ -1967,7 +1982,11 @@ class QuickDrumApp {
         }
       },
       onPublishPublic: async (audioBuffer, name, category = null, meta = null) => {
-        return await this._publishAudioBufferToGitHub(audioBuffer, name, category, meta);
+        const published = await this._publishAudioBufferToGitHub(audioBuffer, name, category, meta);
+        if (this.editor && this.editor.isOpen) {
+          this.editor.refresh({ rebuildSoundMenu: true });
+        }
+        return published;
       },
       onSaveToPad: async (padIndex, audioBuffer, name, meta = null) => {
         let saved = false;
@@ -2017,8 +2036,13 @@ class QuickDrumApp {
                 sha256: audioHash,
               });
               sampleId = stored.sampleId;
-            } else if (audioHash) {
-              this._sampleHashCache.set(sampleId, audioHash);
+            } else {
+              if (!this.customBuffers.has(sampleId)) {
+                this.customBuffers.set(sampleId, audioBuffer);
+              }
+              if (audioHash) {
+                this._sampleHashCache.set(sampleId, audioHash);
+              }
             }
 
             this.pads[padIndex] = createDefaultPad(padIndex, {
@@ -2032,6 +2056,9 @@ class QuickDrumApp {
           }
 
           this._renderSinglePad(padIndex);
+          if (this.editor && this.editor.isOpen) {
+            this.editor.refresh({ rebuildSoundMenu: true });
+          }
           this._persistWorkingKit(true, { immediate: true });
           this._showStatus('SAVED');
           saved = true;

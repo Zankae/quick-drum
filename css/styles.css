@@ -1688,6 +1688,16 @@ input:focus-visible {
   color: #FFFFFF;
 }
 
+.pill-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
+
+.pill-btn.is-busy svg {
+  animation: spin 0.9s linear infinite;
+}
+
 .sound-menu-wrap {
   position: relative;
   display: inline-flex;
@@ -2396,6 +2406,12 @@ input:focus-visible {
     width: 100%;
     justify-content: space-between;
     gap: 6px;
+  }
+
+  .editor-header-actions .pill-btn {
+    padding: 0 9px;
+    gap: 5px;
+    font-size: 10.5px;
   }
 
   .sound-menu-wrap {
@@ -4587,32 +4603,17 @@ input:focus-visible {
   cursor: default;
 }
 
-/* Sound Library Popover Category Save Footer */
-.sound-save-cat-row {
+/* Sound Library Popover Footer */
+.sound-popover-footer {
   display: flex;
   align-items: center;
-  gap: 5px;
   padding: 2px;
 }
 
-.sound-save-cat-row .cat-select {
-  height: 32px;
-  max-width: 96px;
-  font-size: 10px;
-  padding: 0 6px;
-}
-
-.sound-save-cat-row .sound-action-btn.is-save {
+.sound-popover-footer .sound-action-btn.is-clear {
   flex: 1 1 auto;
   height: 32px;
-  padding: 0 8px;
-  font-size: 10px;
-}
-
-.sound-save-cat-row .sound-action-btn.is-clear {
-  flex: 0 0 auto;
-  height: 32px;
-  padding: 0 9px;
+  padding: 0 10px;
   font-size: 10px;
 }
 

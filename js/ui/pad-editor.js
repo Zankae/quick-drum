@@ -7,7 +7,6 @@
 
 import { computeEnvelopeParams, evaluateEnvelopeAt } from '../audio/engine.js';
 import {
-  inferSoundCategory,
   MAX_SOUND_NAME_LEN,
   normalizeSoundCategory,
   PAD_COLORS,
@@ -135,11 +134,12 @@ export class PadEditor {
     getPadBuffer,
     getSoundLibrary,
     isSyncConnected,
+    isOverlayOpen,
     onUpdatePad,
     onAuditionPad,
     onImportFile,
+    onOpenSaveModal,
     onSelectLibrarySound,
-    onAddPadToLibrary,
     onPublishLibrarySound,
     onRemoveLibrarySound,
     onClearPad,
@@ -149,17 +149,19 @@ export class PadEditor {
     this.getPadBuffer = getPadBuffer;
     this.getSoundLibrary = getSoundLibrary;
     this.isSyncConnected = isSyncConnected || (() => false);
+    this.isOverlayOpen = isOverlayOpen || (() => false);
     this.onUpdatePad = onUpdatePad;
     this.onAuditionPad = onAuditionPad;
     this.onImportFile = onImportFile;
+    this.onOpenSaveModal = onOpenSaveModal || null;
     this.onSelectLibrarySound = onSelectLibrarySound;
-    this.onAddPadToLibrary = onAddPadToLibrary;
     this.onPublishLibrarySound = onPublishLibrarySound;
     this.onRemoveLibrarySound = onRemoveLibrarySound;
     this.onClearPad = onClearPad;
 
     this.padIndex = null;
     this.isOpen = false;
+    this._isOpeningSave = false;
     this._knobRefs = new Map();
     this._draggingHandle = null; // 'start' | 'end' | null
     this._peaksCache = new WeakMap();
@@ -238,24 +240,20 @@ export class PadEditor {
                   </div>
                 </div>
                 <div class="preset-divider"></div>
-                <div class="sound-save-cat-row">
-                  <select class="cat-select" id="editor-sound-cat-select" aria-label="Sound Category">
-                    ${SOUND_CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join('')}
-                  </select>
-                  <button type="button" class="sound-action-btn is-save" id="editor-save-sound-btn">
-                    ${ICONS.plus}
-                    <span>Save Private</span>
-                  </button>
+                <div class="sound-popover-footer">
                   <button type="button" class="sound-action-btn is-clear" id="editor-clear-pad-btn">
-                    Clear
+                    Clear Pad
                   </button>
                 </div>
               </div>
             </div>
 
-            <button type="button" class="pill-btn is-primary" id="editor-import-btn">
+            <button type="button" class="pill-btn" id="editor-import-btn">
               ${ICONS.upload}
               <span>LOAD</span>
+            </button>
+            <button type="button" class="pill-btn is-primary" id="editor-save-btn" disabled>
+              <span>SAVE</span>
             </button>
             <button type="button" class="icon-btn" id="editor-close-btn" aria-label="Close">
               ${ICONS.close}
@@ -323,11 +321,10 @@ export class PadEditor {
     this.soundConfirmText = this.backdropEl.querySelector('#editor-sound-confirm-text');
     this.soundConfirmCancel = this.backdropEl.querySelector('#editor-sound-confirm-cancel');
     this.soundConfirmOk = this.backdropEl.querySelector('#editor-sound-confirm-ok');
-    this.soundCatSelect = this.backdropEl.querySelector('#editor-sound-cat-select');
-    this.saveSoundBtn = this.backdropEl.querySelector('#editor-save-sound-btn');
     this.clearPadBtn = this.backdropEl.querySelector('#editor-clear-pad-btn');
 
     this.importBtn = this.backdropEl.querySelector('#editor-import-btn');
+    this.saveBtn = this.backdropEl.querySelector('#editor-save-btn');
     this.closeBtn = this.backdropEl.querySelector('#editor-close-btn');
     this.fileInput = this.backdropEl.querySelector('#editor-file-input');
 
@@ -474,7 +471,7 @@ export class PadEditor {
     this.closeBtn.addEventListener('click', () => this.close());
 
     window.addEventListener('keydown', (e) => {
-      if (!this.isOpen) return;
+      if (!this.isOpen || this.isOverlayOpen()) return;
       if (e.key === 'Escape') {
         if (document.activeElement === this.nameInput) {
           this.nameInput.blur();
@@ -531,18 +528,8 @@ export class PadEditor {
       this.soundPopover.classList.toggle('is-open', open);
       this.soundTrigger.setAttribute('aria-expanded', String(open));
       if (open) {
-        const pad = this.padIndex !== null ? this.getPad(this.padIndex) : null;
-        if (pad && pad.sourceType !== 'empty') {
-          this.soundCatSelect.value = inferSoundCategory(pad.name);
-        }
         this._renderSoundMenu();
       }
-    });
-
-    this.saveSoundBtn.addEventListener('click', async () => {
-      if (this.padIndex === null) return;
-      await this.onAddPadToLibrary(this.padIndex, this.soundCatSelect.value);
-      this._renderSoundMenu();
     });
 
     this.clearPadBtn.addEventListener('click', () => {
@@ -556,6 +543,24 @@ export class PadEditor {
       this._closeSoundPopover();
       this.fileInput.value = '';
       this.fileInput.click();
+    });
+
+    this.saveBtn.addEventListener('click', async () => {
+      if (this.padIndex === null || this._isOpeningSave || !this.onOpenSaveModal) return;
+      this._closeSoundPopover();
+      this._isOpeningSave = true;
+      this.saveBtn.disabled = true;
+      this.saveBtn.classList.add('is-busy');
+      this.saveBtn.innerHTML = `${ICONS.spinner}<span>SAVE</span>`;
+      try {
+        await this.onOpenSaveModal(this.padIndex);
+      } finally {
+        this._isOpeningSave = false;
+        this.saveBtn.classList.remove('is-busy');
+        this.saveBtn.innerHTML = '<span>SAVE</span>';
+        const hasBuf = this.padIndex !== null && Boolean(this.getPadBuffer(this.padIndex));
+        this.saveBtn.disabled = !hasBuf;
+      }
     });
 
     this.waveEmpty.addEventListener('click', (e) => {
@@ -852,16 +857,6 @@ export class PadEditor {
     this.soundLabel.textContent = matched ? matched.name : 'Sounds';
 
     const padHasSound = pad && pad.sourceType !== 'empty';
-    const alreadySavedExact =
-      padHasSound &&
-      lib.some(
-        (e) =>
-          this._isEntryMatchingPad(e, pad) &&
-          e.name.trim().toLowerCase() === (pad.name || '').trim().toLowerCase()
-      );
-
-    this.saveSoundBtn.disabled = !padHasSound || alreadySavedExact;
-    this.soundCatSelect.disabled = !padHasSound || alreadySavedExact;
     this.clearPadBtn.disabled = !padHasSound;
   }
 
@@ -990,6 +985,9 @@ export class PadEditor {
 
     const buf = this.getPadBuffer(this.padIndex);
     this.auditionBtn.disabled = !buf;
+    if (!this._isOpeningSave) {
+      this.saveBtn.disabled = !buf;
+    }
     this.waveEmpty.classList.toggle('is-hidden', Boolean(buf));
     this._updateWaveMeta(pad, buf);
 

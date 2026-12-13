@@ -90,7 +90,8 @@ export class SoundSaveModal {
 
           <div class="save-pad-section">
             <div class="save-section-head">
-              <span class="save-section-label">ASSIGN TO PAD</span>
+              <span class="save-section-label" id="sound-pad-section-label">ASSIGN TO PAD</span>
+              <span class="save-section-meta" id="sound-pad-section-meta"></span>
             </div>
             <div class="mini-pad-grid" id="sound-mini-pad-grid"></div>
 
@@ -112,6 +113,8 @@ export class SoundSaveModal {
     this.downloadWavBtn = this.backdropEl.querySelector('#sound-download-wav-btn');
     this.saveLibraryBtn = this.backdropEl.querySelector('#sound-save-library-btn');
     this.publishPublicBtn = this.backdropEl.querySelector('#sound-publish-public-btn');
+    this.padSectionLabelEl = this.backdropEl.querySelector('#sound-pad-section-label');
+    this.padSectionMetaEl = this.backdropEl.querySelector('#sound-pad-section-meta');
     this.miniPadGrid = this.backdropEl.querySelector('#sound-mini-pad-grid');
     this.overrideBar = this.backdropEl.querySelector('#sound-override-bar');
     this.overrideText = this.backdropEl.querySelector('#sound-override-text');
@@ -216,7 +219,14 @@ export class SoundSaveModal {
     );
   }
 
-  open({ getBuffer, defaultName = 'NEW DRUM', fallbackName = 'NEW DRUM', onNameChange = null }) {
+  open({
+    getBuffer,
+    defaultName = 'NEW DRUM',
+    fallbackName = 'NEW DRUM',
+    padSectionLabel = 'ASSIGN TO PAD',
+    padSectionMeta = '',
+    onNameChange = null,
+  }) {
     this._session = { getBuffer, fallbackName, onNameChange };
     const buf = this._resolveBuffer();
     if (!buf) return false;
@@ -227,6 +237,12 @@ export class SoundSaveModal {
       fallbackName;
     this.saveNameInput.value = cleanName;
     this.saveCategorySelect.value = inferSoundCategory(cleanName);
+    if (this.padSectionLabelEl) {
+      this.padSectionLabelEl.textContent = padSectionLabel || 'ASSIGN TO PAD';
+    }
+    if (this.padSectionMetaEl) {
+      this.padSectionMetaEl.textContent = padSectionMeta || '';
+    }
     this._renderMiniPadGrid();
     this.backdropEl.classList.add('is-open');
     this.backdropEl.setAttribute('aria-hidden', 'false');

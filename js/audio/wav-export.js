@@ -6,7 +6,7 @@
 
 import { deterministicProbRoll } from '../state/sequencer.js';
 import { createReverbImpulse } from './dsp-utils.js';
-import { createEchoBus, schedulePadVoice } from './engine.js';
+import { computeEnvelopeParams, createEchoBus, schedulePadVoice } from './engine.js';
 import { attachOfflineMasterFx, getMasterFxLatencySec } from './master-fx.js';
 
 const LIMITER_LOOKAHEAD_SEC = 0.006;
@@ -227,6 +227,149 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = 
     cycles,
   });
   return encodeAudioBufferToWavBlob(audioBuffer);
+}
+
+/**
+ * Returns true if any pad DSP, trim, envelope, reverse, or send FX parameter deviates from neutral defaults.
+ */
+export function hasPadSoundEdits(pad) {
+  if (!pad) return false;
+  return (
+    (pad.trimStart || 0) > 0.001 ||
+    (pad.trimEnd ?? 1) < 0.999 ||
+    (pad.attack || 0) > 0.0005 ||
+    (pad.hold || 0) > 0.0005 ||
+    (pad.decay ?? 1) < 0.998 ||
+    Math.abs(pad.gain || 0) > 0.05 ||
+    Math.abs(pad.pan || 0) > 0.01 ||
+    Math.abs(pad.tune || 0) > 0.05 ||
+    Math.abs(pad.filter || 0) > 0.02 ||
+    (pad.drive || 0) > 0.015 ||
+    (pad.crush || 0) > 0.015 ||
+    (pad.reverb || 0) > 0.01 ||
+    (pad.echo || 0) > 0.01 ||
+    Boolean(pad.reverse)
+  );
+}
+
+/**
+ * Renders a single edited pad offline through the exact live Web Audio DSP chain
+ * (trim, reverse, tune, attack/hold/decay, filter/res, drive, bitcrush, pan, gain,
+ * studio reverb, and tempo-synced dub echo) into a zero-latency stereo AudioBuffer.
+ */
+export async function renderPadToAudioBuffer({ pad, buffer, bpm = 116, sampleRate = 44100 }) {
+  if (!pad || !buffer) {
+    throw new Error('No pad sound to render');
+  }
+
+  const OfflineCtx = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+  const sr = Number.isFinite(sampleRate) && sampleRate >= 8000 ? Math.round(sampleRate) : 44100;
+  const effTune = Math.max(-24, Math.min(24, pad.tune || 0));
+  const rate = Math.pow(2, effTune / 12);
+  const trimStart = Math.max(0, Math.min(0.98, pad.trimStart || 0));
+  const trimEnd = Math.max(trimStart + 0.01, Math.min(1, pad.trimEnd ?? 1));
+  const rawDurSec = Math.max(0.012, (trimEnd - trimStart) * buffer.duration);
+  const playDurSec = rawDurSec / rate;
+  const envParams = computeEnvelopeParams(playDurSec, pad.attack, pad.hold, pad.decay);
+  const dryDurSec = Math.min(playDurSec, envParams.totalDur + 0.008);
+
+  const hasPadReverb = (pad.reverb || 0) > 0.01;
+  const hasPadEcho = (pad.echo || 0) > 0.01;
+  const safeBpm = Math.max(40, Math.min(240, Number(bpm) || 116));
+  const dottedEighth = Math.max(0.08, Math.min(1.5, (60 / safeBpm) * 0.75));
+  const tailSec = Math.max(
+    hasPadReverb ? 1.45 : 0,
+    hasPadEcho ? Math.min(4.5, Math.max(2.0, dottedEighth * 6)) : 0
+  );
+
+  const totalDurSec = Math.min(30, Math.max(0.02, dryDurSec + tailSec + 0.015));
+  const totalSamples = Math.max(64, Math.ceil(totalDurSec * sr));
+  const offline = new OfflineCtx(2, totalSamples, sr);
+
+  const masterInput = offline.createGain();
+  masterInput.gain.value = 1.0;
+  masterInput.connect(offline.destination);
+
+  let reverbInput = null;
+  if (hasPadReverb) {
+    reverbInput = offline.createGain();
+    reverbInput.gain.value = 0.85;
+    const convolver = offline.createConvolver();
+    convolver.buffer = createReverbImpulse(offline);
+    reverbInput.connect(convolver);
+    convolver.connect(masterInput);
+  }
+
+  const echoBus = hasPadEcho ? createEchoBus(offline, masterInput, safeBpm) : null;
+  const echoInput = echoBus ? echoBus.input : null;
+
+  schedulePadVoice({
+    ctx: offline,
+    masterInput,
+    reverbInput,
+    echoInput,
+    pad,
+    buffer,
+    startTime: 0,
+    velocity: 1,
+  });
+
+  const rendered = await offline.startRendering();
+  const chL = rendered.getChannelData(0);
+  const chR = rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : chL;
+
+  // Determine tight musical end sample (exact dry duration if no FX tail; auto-trim trailing silence if reverb/echo)
+  const dryEndSample = Math.min(rendered.length, Math.max(64, Math.round(dryDurSec * sr)));
+  let finalLen = dryEndSample;
+
+  if (tailSec > 0) {
+    const silenceFloor = 0.0005; // ~ -66 dBFS
+    let lastAudible = dryEndSample - 1;
+    for (let i = rendered.length - 1; i >= dryEndSample; i--) {
+      if (Math.abs(chL[i]) > silenceFloor || Math.abs(chR[i]) > silenceFloor) {
+        lastAudible = i;
+        break;
+      }
+    }
+    const fadeTail = Math.round(0.01 * sr);
+    finalLen = Math.min(rendered.length, Math.max(dryEndSample, lastAudible + fadeTail));
+  }
+
+  // Soft peak safeguard only if output exceeds 0.99 (prevents harsh 16-bit WAV clipping without altering normal hits)
+  let peak = 0;
+  for (let i = 0; i < finalLen; i++) {
+    const aL = Math.abs(chL[i]);
+    const aR = Math.abs(chR[i]);
+    if (aL > peak) peak = aL;
+    if (aR > peak) peak = aR;
+  }
+  const scale = peak > 0.99 ? 0.99 / peak : 1;
+
+  const out = offline.createBuffer(2, finalLen, sr);
+  const outL = out.getChannelData(0);
+  const outR = out.getChannelData(1);
+  if (scale === 1) {
+    outL.set(chL.subarray(0, finalLen));
+    outR.set(chR.subarray(0, finalLen));
+  } else {
+    for (let i = 0; i < finalLen; i++) {
+      outL[i] = chL[i] * scale;
+      outR[i] = chR[i] * scale;
+    }
+  }
+
+  // Gentle 6ms end fade when FX tail was trimmed so there is never a truncation click
+  if (tailSec > 0 && finalLen > dryEndSample) {
+    const fadeLen = Math.min(Math.round(0.006 * sr), finalLen - dryEndSample);
+    for (let i = 0; i < fadeLen; i++) {
+      const g = 1 - (i + 1) / (fadeLen + 1);
+      const idx = finalLen - fadeLen + i;
+      outL[idx] *= g;
+      outR[idx] *= g;
+    }
+  }
+
+  return out;
 }
 
 /**
