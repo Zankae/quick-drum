@@ -12,9 +12,13 @@ const STORE_META = 'meta';
 
 let dbPromise = null;
 
+function resetDbPromise() {
+  dbPromise = null;
+}
+
 function openDb() {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve) => {
+  const pending = new Promise((resolve) => {
     if (!('indexedDB' in window)) {
       resolve(null);
       return;
@@ -33,26 +37,77 @@ function openDb() {
           db.createObjectStore(STORE_META, { keyPath: 'key' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onclose = () => {
+          if (dbPromise === pending) dbPromise = null;
+        };
+        db.onversionchange = () => {
+          try {
+            db.close();
+          } catch (_) {}
+          if (dbPromise === pending) dbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        if (dbPromise === pending) dbPromise = null;
+        resolve(null);
+      };
+      req.onblocked = () => {
+        if (dbPromise === pending) dbPromise = null;
+        resolve(null);
+      };
     } catch (_) {
+      if (dbPromise === pending) dbPromise = null;
       resolve(null);
     }
   });
-  return dbPromise;
+  dbPromise = pending;
+  return pending;
 }
 
-function runTx(storeName, mode, operation) {
-  return openDb().then((db) => {
-    if (!db) return null;
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(storeName, mode);
-      const store = tx.objectStore(storeName);
-      const req = operation(store);
+function executeTx(db, storeName, mode, operation) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, mode);
+    const store = tx.objectStore(storeName);
+    const req = operation(store);
+    if (mode === 'readwrite') {
+      let result;
+      req.onsuccess = () => {
+        result = req.result;
+      };
+      req.onerror = () => reject(req.error);
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error || req.error);
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    } else {
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
-    });
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    }
   });
+}
+
+async function runTx(storeName, mode, operation) {
+  let db = await openDb();
+  if (!db) return null;
+  try {
+    return await executeTx(db, storeName, mode, operation);
+  } catch (err) {
+    // Recover seamlessly if iOS/iPadOS Safari closed the IDB connection while backgrounded
+    const name = err?.name || '';
+    if (name === 'InvalidStateError' || name === 'UnknownError' || name === 'AbortError') {
+      resetDbPromise();
+      try {
+        db.close();
+      } catch (_) {}
+      db = await openDb();
+      if (!db) return null;
+      return await executeTx(db, storeName, mode, operation);
+    }
+    throw err;
+  }
 }
 
 export async function saveSampleBlob(id, name, arrayBuffer, mimeType = 'audio/wav', sha256 = null) {

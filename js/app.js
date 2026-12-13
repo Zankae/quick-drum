@@ -79,6 +79,7 @@ import { TimelineRenderer } from './ui/timeline.js';
 import { initTouchLoupeGuard } from './ui/touch-guard.js';
 
 const THEME_STORAGE_KEY = 'quick-drum-theme';
+const WORKING_LOOP_STORAGE_KEY = 'quick-drum-working-loop';
 const FX_HOLD_BYPASS_MS = 450;
 const TIMELINE_HOLD_SEQ_MS = 450;
 const HOLD_CIRCUMFERENCE = 113.1; // 2 * PI * 18
@@ -131,6 +132,9 @@ class QuickDrumApp {
     this._fxSavePending = false;
     this._seqSaveTimer = null;
     this._seqSavePending = false;
+    this._loopSaveTimer = null;
+    this._loopSavePending = false;
+    this._lastLoopSavedAt = 0;
     this._lastPublicSyncAt = 0;
 
     this.looper = new Looper({
@@ -140,6 +144,10 @@ class QuickDrumApp {
       },
       onStateChange: (state) => this._renderTransport(state),
       onMetronomeTick: () => this._flashMetronome(),
+      onLoopChange: ({ immediate = false } = {}) => {
+        if (!this._hydrated) return;
+        this._persistWorkingLoop({ immediate });
+      },
     });
 
     this._cacheDOM();
@@ -927,10 +935,7 @@ class QuickDrumApp {
         this.pads[originIdx] = { ...displacedPad, index: originIdx };
 
         // Keep any recorded loop events & sequencer tracks locked to the moved sounds
-        for (const ev of this.looper.events) {
-          if (ev.padIndex === originIdx) ev.padIndex = hoveredIdx;
-          else if (ev.padIndex === hoveredIdx) ev.padIndex = originIdx;
-        }
+        this.looper.swapPads(originIdx, hoveredIdx);
         if (this.seqState) {
           swapSequencerPads(this.seqState, originIdx, hoveredIdx);
           this.looper.setTrackMix(this.seqState.muted, this.seqState.soloed);
@@ -2333,6 +2338,7 @@ class QuickDrumApp {
         if (this.seqView) this.seqView.setState(this.seqState);
         this._syncSequencerToLooper({ preservePhase: true });
         this._persistSequencerState({ markDirty: true, immediate: true });
+        this._persistWorkingLoop({ immediate: true });
         this._showStatus('MERGED');
       } else {
         // Fresh live pad recording -> detect exact tempo, bar count, swing, & lossless micro-timing pocket
@@ -2359,6 +2365,7 @@ class QuickDrumApp {
         if (this.seqView) this.seqView.setState(this.seqState);
         this._syncSequencerToLooper({ preservePhase: true });
         this._persistSequencerState({ markDirty: true, immediate: true });
+        this._persistWorkingLoop({ immediate: true });
         this._showStatus('IMPORTED');
       }
     } else {
@@ -2718,6 +2725,26 @@ class QuickDrumApp {
         if (this.seqView) {
           this.seqView.setState(this.seqState, { clearUndo: true });
         }
+      }
+
+      const {
+        snapshot: savedLoop,
+        needsIdbHeal,
+        needsLsHeal,
+      } = await this._loadPersistedWorkingLoop();
+
+      if (savedLoop) {
+        this._lastLoopSavedAt = Number(savedLoop.savedAt) || 0;
+        this.looper.restoreSnapshot(savedLoop);
+        if (needsIdbHeal) {
+          saveMeta('workingLoop', savedLoop);
+        }
+        if (needsLsHeal) {
+          try {
+            localStorage.setItem(WORKING_LOOP_STORAGE_KEY, JSON.stringify(savedLoop));
+          } catch (_) {}
+        }
+      } else {
         const pat = getActivePattern(this.seqState);
         if (patternHasSteps(pat)) {
           this._syncSequencerToLooper({ preservePhase: false });
@@ -2737,9 +2764,13 @@ class QuickDrumApp {
       if (!savedPresetExists) {
         this._persistMasterFx({ markDirty: false, immediate: true });
         this._persistSequencerState({ markDirty: false, immediate: true });
+        this._persistWorkingLoop({ immediate: true });
       }
     }
     this._renderPresetMenu();
+    if (this.timeline) {
+      this.timeline.draw();
+    }
     if (this.editor.isOpen) {
       this.editor.refresh();
     }
@@ -2964,6 +2995,67 @@ class QuickDrumApp {
     }, PERSIST_DEBOUNCE_MS);
   }
 
+  async _loadPersistedWorkingLoop() {
+    const idbLoop = await loadMeta('workingLoop');
+    let lsLoop = null;
+    try {
+      const raw = localStorage.getItem(WORKING_LOOP_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          lsLoop = parsed;
+        }
+      }
+    } catch (_) {}
+
+    const idbValid = Boolean(idbLoop && typeof idbLoop === 'object' && Array.isArray(idbLoop.events));
+    const lsValid = Boolean(lsLoop && typeof lsLoop === 'object' && Array.isArray(lsLoop.events));
+
+    if (!idbValid && !lsValid) return { snapshot: null, needsIdbHeal: false, needsLsHeal: false };
+    if (idbValid && !lsValid) return { snapshot: idbLoop, needsIdbHeal: false, needsLsHeal: true };
+    if (!idbValid && lsValid) return { snapshot: lsLoop, needsIdbHeal: true, needsLsHeal: false };
+
+    const idbTime = Number(idbLoop.savedAt) || 0;
+    const lsTime = Number(lsLoop.savedAt) || 0;
+    if (lsTime > idbTime) {
+      return { snapshot: lsLoop, needsIdbHeal: true, needsLsHeal: false };
+    }
+    return { snapshot: idbLoop, needsIdbHeal: false, needsLsHeal: idbTime > lsTime };
+  }
+
+  _writeWorkingLoopNow() {
+    if (this._loopSaveTimer) {
+      window.clearTimeout(this._loopSaveTimer);
+      this._loopSaveTimer = null;
+    }
+    this._loopSavePending = false;
+    const snapshot = this.looper.createSnapshot();
+    const savedAt = Math.max(Date.now(), this._lastLoopSavedAt + 1);
+    this._lastLoopSavedAt = savedAt;
+    snapshot.savedAt = savedAt;
+
+    // Synchronous mirror so instant mobile swipe-away / process kill never drops a live recording
+    try {
+      localStorage.setItem(WORKING_LOOP_STORAGE_KEY, JSON.stringify(snapshot));
+    } catch (_) {}
+
+    saveMeta('workingLoop', snapshot);
+  }
+
+  _persistWorkingLoop({ immediate = false } = {}) {
+    if (immediate) {
+      this._writeWorkingLoopNow();
+      return;
+    }
+    this._loopSavePending = true;
+    if (this._loopSaveTimer) {
+      window.clearTimeout(this._loopSaveTimer);
+    }
+    this._loopSaveTimer = window.setTimeout(() => {
+      this._writeWorkingLoopNow();
+    }, PERSIST_DEBOUNCE_MS);
+  }
+
   _flushPendingSaves() {
     if (this._kitSavePending || this._kitSaveTimer) {
       this._writeWorkingKitNow();
@@ -2973,6 +3065,9 @@ class QuickDrumApp {
     }
     if (this._seqSavePending || this._seqSaveTimer) {
       this._writeSequencerNow();
+    }
+    if (this._loopSavePending || this._loopSaveTimer) {
+      this._writeWorkingLoopNow();
     }
   }
 
@@ -3221,6 +3316,7 @@ class QuickDrumApp {
     this._persistWorkingKit(false, { immediate: true });
     this._persistMasterFx({ markDirty: false, immediate: true });
     this._persistSequencerState({ markDirty: false, immediate: true });
+    this._persistWorkingLoop({ immediate: true });
     if (this.timeline) this.timeline.draw();
     if (this.editor.isOpen) {
       this.editor.refresh();
@@ -3294,6 +3390,7 @@ class QuickDrumApp {
     this._persistWorkingKit(false, { immediate: true });
     this._persistMasterFx({ markDirty: false, immediate: true });
     this._persistSequencerState({ markDirty: false, immediate: true });
+    this._persistWorkingLoop({ immediate: true });
     if (this.timeline) this.timeline.draw();
     this._closePresetPopover();
 
@@ -3645,10 +3742,13 @@ class QuickDrumApp {
     // (leaves Android Chrome on native clicks & scrolling while still guarding #pad-stage)
     initTouchLoupeGuard({ padStageEl: this.padStageEl });
 
-    // Flush any debounced working-kit or Master FX saves before backgrounding/unload
-    window.addEventListener('pagehide', () => {
+    // Flush any debounced working-kit, Master FX, Sequencer, or Loop saves before backgrounding/unload
+    const flushOnLifecycle = () => {
       this._flushPendingSaves();
-    });
+    };
+    window.addEventListener('pagehide', flushOnLifecycle);
+    window.addEventListener('beforeunload', flushOnLifecycle);
+    document.addEventListener('freeze', flushOnLifecycle);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         this._flushPendingSaves();

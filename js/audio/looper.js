@@ -15,11 +15,12 @@
 import { deterministicProbRoll } from '../state/sequencer.js';
 
 export class Looper {
-  constructor({ engine, onTriggerPad, onStateChange, onMetronomeTick }) {
+  constructor({ engine, onTriggerPad, onStateChange, onMetronomeTick, onLoopChange }) {
     this.engine = engine;
     this.onTriggerPad = onTriggerPad;
     this.onStateChange = onStateChange || (() => {});
     this.onMetronomeTick = onMetronomeTick || (() => {});
+    this.onLoopChange = onLoopChange || (() => {});
 
     this.state = 'idle'; // idle | armed | recording | closing | playing | paused | overdub
     this.bpm = 116;
@@ -177,6 +178,7 @@ export class Looper {
         this.state = 'idle';
       }
       this._emit();
+      this._emitLoopChange(false);
       return;
     }
 
@@ -201,6 +203,7 @@ export class Looper {
     }
 
     this._emit();
+    this._emitLoopChange(false);
   }
 
   /**
@@ -316,17 +319,21 @@ export class Looper {
     this._metroLastLoopBeatAbs = -1;
 
     this._emit();
+    this._emitLoopChange(false);
   }
 
   setSyncMode(mode) {
     if (mode !== 'free' && mode !== 'sync') return;
+    if (mode === this.syncMode) return;
     this.syncMode = mode;
     this._emit();
+    this._emitLoopChange(true);
   }
 
   toggleQuantize() {
     this.quantize = !this.quantize;
     this._emit();
+    this._emitLoopChange(true);
   }
 
   _cancelMetronomeOutput() {
@@ -427,6 +434,7 @@ export class Looper {
         // Exit Overdub back to clean Playing
         this.state = 'playing';
         this._emit();
+        this._emitLoopChange(true);
         break;
       }
 
@@ -448,11 +456,13 @@ export class Looper {
     const now = this.engine.currentTime;
 
     if (this.state === 'playing' || this.state === 'overdub') {
+      const wasOverdub = this.state === 'overdub';
       this.state = this.events.length > 0 ? 'paused' : 'idle';
       this._metroRunning = false;
       this._cancelMetronomeOutput();
       this._stopTimer();
       this._emit();
+      if (wasOverdub) this._emitLoopChange(true);
       return;
     }
 
@@ -481,11 +491,13 @@ export class Looper {
     const now = this.engine.currentTime;
 
     if (this.state === 'playing' || this.state === 'overdub') {
+      const wasOverdub = this.state === 'overdub';
       this.state = this.events.length > 0 ? 'paused' : 'idle';
       this._metroRunning = false;
       this._cancelMetronomeOutput();
       this._stopTimer();
       this._emit();
+      if (wasOverdub) this._emitLoopChange(true);
       return;
     }
 
@@ -595,6 +607,9 @@ export class Looper {
         }
       }
       this.events.push(ev);
+      if (this.state === 'closing') {
+        this._emitLoopChange(false);
+      }
       return;
     }
 
@@ -616,7 +631,201 @@ export class Looper {
         ev._wrappedFromCycle = currentCycle;
       }
       this.events.push(ev);
+      this._emitLoopChange(false);
     }
+  }
+
+  /**
+   * Keeps recorded loop events locked to their pads when pads are reordered via drag-and-drop.
+   */
+  swapPads(idxA, idxB) {
+    if (idxA === idxB || idxA < 0 || idxA >= 9 || idxB < 0 || idxB >= 9) return;
+    let changed = false;
+    for (const ev of this.events) {
+      if (ev.padIndex === idxA) {
+        ev.padIndex = idxB;
+        changed = true;
+      } else if (ev.padIndex === idxB) {
+        ev.padIndex = idxA;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this._emitLoopChange(true);
+    }
+  }
+
+  /**
+   * Produces a compact, JSON-serializable snapshot of the active timeline loop & transport mode
+   * so live pad recordings, overdubs, quantize, and sync mode survive full app restarts.
+   */
+  createSnapshot() {
+    let rawDuration = 0;
+    let sourceEvents = [];
+
+    if (this.state === 'closing' && this.closingTargetDuration > 0 && this.events.length > 0) {
+      rawDuration = this.closingTargetDuration;
+      sourceEvents = this.events;
+    } else if (this.loopDuration > 0 && this.events.length > 0) {
+      rawDuration = this.loopDuration;
+      sourceEvents = this.events;
+    }
+
+    const cleanDuration = rawDuration > 0.05 ? Math.round(rawDuration * 100000) / 100000 : 0;
+    const events = [];
+
+    if (cleanDuration > 0 && sourceEvents.length > 0) {
+      for (let i = 0; i < sourceEvents.length; i++) {
+        const ev = sourceEvents[i];
+        if (!ev || !Number.isInteger(ev.padIndex) || ev.padIndex < 0 || ev.padIndex >= 9) continue;
+        const raw = Number(ev.rawTime);
+        if (!Number.isFinite(raw)) continue;
+        const wrapped = ((raw % cleanDuration) + cleanDuration) % cleanDuration;
+        let roundedTime = Math.round(wrapped * 100000) / 100000;
+        if (roundedTime >= cleanDuration) roundedTime = 0;
+
+        const vel = Number(ev.velocity);
+        const cleanEv = {
+          id: Number.isInteger(ev.id) && ev.id > 0 ? ev.id : i + 1,
+          padIndex: ev.padIndex,
+          velocity: Number.isFinite(vel) ? Math.max(0.05, Math.min(1.25, vel)) : 1,
+          rawTime: roundedTime,
+          takeId: Number.isInteger(ev.takeId) && ev.takeId >= 0 ? ev.takeId : 0,
+        };
+        if (ev.source === 'seq') cleanEv.source = 'seq';
+        if (Number.isInteger(ev.stepIndex) && ev.stepIndex >= 0) cleanEv.stepIndex = ev.stepIndex;
+        if (Number.isFinite(ev.prob) && ev.prob < 0.999) {
+          cleanEv.prob = Math.max(0.1, Math.min(1, ev.prob));
+        }
+        if (typeof ev.probGroup === 'string' && ev.probGroup) {
+          cleanEv.probGroup = ev.probGroup;
+        }
+        if (ev.overrides && typeof ev.overrides === 'object') {
+          const tuneOffset = Math.round(Number(ev.overrides.tuneOffset) || 0);
+          const filterOffset = Number(ev.overrides.filterOffset) || 0;
+          if (tuneOffset !== 0 || Math.abs(filterOffset) > 0.01) {
+            cleanEv.overrides = {
+              tuneOffset: Math.max(-12, Math.min(12, tuneOffset)),
+              filterOffset: Math.max(-1, Math.min(1, Math.round(filterOffset * 1000) / 1000)),
+            };
+          }
+        }
+        events.push(cleanEv);
+      }
+    }
+
+    const hasEvents = events.length > 0 && cleanDuration > 0;
+    return {
+      version: 1,
+      bpm: this.bpm,
+      syncMode: this.syncMode === 'sync' ? 'sync' : 'free',
+      quantize: Boolean(this.quantize),
+      bpmLocked: hasEvents ? Boolean(this.bpmLocked) : false,
+      recordedWithMetronome: hasEvents ? Boolean(this.recordedWithMetronome) : false,
+      currentTakeId: hasEvents ? Math.max(0, Math.floor(Number(this.currentTakeId) || 0)) : 0,
+      loopDuration: hasEvents ? cleanDuration : 0,
+      events: hasEvents ? events : [],
+    };
+  }
+
+  /**
+   * Restores a persisted timeline loop snapshot into a ready-to-play paused state
+   * without triggering persistence callbacks.
+   */
+  restoreSnapshot(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return false;
+
+    this._metroRunning = false;
+    this._metroLastLoopBeatAbs = -1;
+    this._closingPlaybackArmed = false;
+    this.closingTargetDuration = 0;
+    this.sectionLoop = null;
+    this._cancelMetronomeOutput();
+    this._stopTimer();
+
+    const bpmNum = Number(snapshot.bpm);
+    if (Number.isFinite(bpmNum) && bpmNum >= 40 && bpmNum <= 240) {
+      this.bpm = Math.round(bpmNum);
+    }
+    this.syncMode = snapshot.syncMode === 'sync' ? 'sync' : 'free';
+    this.quantize = Boolean(snapshot.quantize);
+
+    const dur = Number(snapshot.loopDuration);
+    const rawEvents = Array.isArray(snapshot.events) ? snapshot.events : [];
+    const restoredEvents = [];
+    let maxId = 0;
+    let maxTake = 0;
+
+    if (Number.isFinite(dur) && dur > 0.05 && rawEvents.length > 0) {
+      for (let i = 0; i < rawEvents.length; i++) {
+        const ev = rawEvents[i];
+        if (!ev || !Number.isInteger(ev.padIndex) || ev.padIndex < 0 || ev.padIndex >= 9) continue;
+        const raw = Number(ev.rawTime);
+        if (!Number.isFinite(raw)) continue;
+        let t = ((raw % dur) + dur) % dur;
+        if (t >= dur) t = 0;
+
+        const id = Number.isInteger(ev.id) && ev.id > 0 ? ev.id : maxId + 1;
+        if (id > maxId) maxId = id;
+        const takeId = Number.isInteger(ev.takeId) && ev.takeId >= 0 ? ev.takeId : 0;
+        if (takeId > maxTake) maxTake = takeId;
+
+        const vel = Number(ev.velocity);
+        const item = {
+          id,
+          padIndex: ev.padIndex,
+          velocity: Number.isFinite(vel) ? Math.max(0.05, Math.min(1.25, vel)) : 1,
+          rawTime: t,
+          takeId,
+          recordedInCycle: -1,
+          _wrappedFromCycle: null,
+        };
+        if (ev.source === 'seq') item.source = 'seq';
+        if (Number.isInteger(ev.stepIndex) && ev.stepIndex >= 0) item.stepIndex = ev.stepIndex;
+        if (Number.isFinite(ev.prob) && ev.prob < 0.999) {
+          item.prob = Math.max(0.1, Math.min(1, ev.prob));
+        }
+        if (typeof ev.probGroup === 'string' && ev.probGroup) {
+          item.probGroup = ev.probGroup;
+        }
+        if (ev.overrides && typeof ev.overrides === 'object') {
+          const tuneOffset = Math.round(Number(ev.overrides.tuneOffset) || 0);
+          const filterOffset = Number(ev.overrides.filterOffset) || 0;
+          if (tuneOffset !== 0 || Math.abs(filterOffset) > 0.01) {
+            item.overrides = {
+              tuneOffset: Math.max(-12, Math.min(12, tuneOffset)),
+              filterOffset: Math.max(-1, Math.min(1, filterOffset)),
+            };
+          }
+        }
+        restoredEvents.push(item);
+      }
+    }
+
+    if (restoredEvents.length > 0) {
+      this.events = restoredEvents;
+      this.loopDuration = dur;
+      this.bpmLocked = Boolean(snapshot.bpmLocked);
+      this.recordedWithMetronome = Boolean(snapshot.recordedWithMetronome);
+      const savedTake =
+        Number.isInteger(snapshot.currentTakeId) && snapshot.currentTakeId >= 0
+          ? snapshot.currentTakeId
+          : maxTake;
+      this.currentTakeId = Math.max(maxTake, savedTake);
+      this._nextEventId = maxId + 1;
+      this.state = 'paused';
+    } else {
+      this.events = [];
+      this.loopDuration = 0;
+      this.bpmLocked = false;
+      this.recordedWithMetronome = false;
+      this.currentTakeId = 0;
+      this._nextEventId = 1;
+      this.state = 'idle';
+    }
+
+    this._emit();
+    return restoredEvents.length > 0;
   }
 
   /**
@@ -637,6 +846,7 @@ export class Looper {
     this.events = this.events.filter((ev) => ev.takeId !== maxTake);
     this.currentTakeId = Math.max(0, maxTake - 1);
     this._emit();
+    this._emitLoopChange(true);
   }
 
   /**
@@ -657,6 +867,7 @@ export class Looper {
     this._cancelMetronomeOutput();
     this._stopTimer();
     this._emit();
+    this._emitLoopChange(true);
   }
 
   // =========================================================================
@@ -732,6 +943,7 @@ export class Looper {
     this._closingPlaybackArmed = false;
     this.state = 'playing';
     this._emit();
+    this._emitLoopChange(true);
   }
 
   _closeInitialLoop(now, rawDur) {
@@ -752,6 +964,7 @@ export class Looper {
         }
       }
       this._startPlayback(now, 'playing', true, 0);
+      this._emitLoopChange(true);
       return;
     }
 
@@ -773,6 +986,7 @@ export class Looper {
       this._ensureTimer();
       this._tickScheduler();
       this._emit();
+      this._emitLoopChange(true);
       return;
     }
 
@@ -817,6 +1031,7 @@ export class Looper {
     this._ensureTimer();
     this._tickScheduler();
     this._emit();
+    this._emitLoopChange(true);
   }
 
   _startPlayback(startTime, targetState = 'playing', preserveCycleSuppression = false, startOffset = 0) {
@@ -1073,5 +1288,9 @@ export class Looper {
       loopDuration: this.loopDuration,
       metroRunning: this._metroRunning,
     });
+  }
+
+  _emitLoopChange(immediate = false) {
+    this.onLoopChange({ immediate: Boolean(immediate) });
   }
 }
