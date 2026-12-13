@@ -89,3 +89,105 @@ export function createReverbImpulse(ctx, duration = 1.25, decay = 2.6) {
   }
   return ir;
 }
+
+const latencyProbeCache = new Map();
+
+async function probeImpulseLatencySamples(OfflineCtx, sr, buildChain, totalFrames, fallbackSamples) {
+  const inputIdx = 64;
+  if (totalFrames <= inputIdx + 16) return fallbackSamples;
+  try {
+    const offline = new OfflineCtx(1, totalFrames, sr);
+    const imp = offline.createBuffer(1, totalFrames, sr);
+    imp.getChannelData(0)[inputIdx] = 0.25;
+
+    const src = offline.createBufferSource();
+    src.buffer = imp;
+    buildChain(offline, src, offline.destination);
+    src.start(0);
+
+    const rendered = await offline.startRendering();
+    const ch = rendered.getChannelData(0);
+    let peak = 0;
+    let peakIdx = inputIdx;
+    for (let i = inputIdx; i < ch.length; i++) {
+      const a = Math.abs(ch[i]);
+      if (a > peak) {
+        peak = a;
+        peakIdx = i;
+      }
+    }
+    if (peak < 1e-4) return fallbackSamples;
+    return Math.max(0, peakIdx - inputIdx);
+  } catch (_) {
+    return fallbackSamples;
+  }
+}
+
+/**
+ * Measures the exact deterministic sample latency introduced by Web Audio
+ * WaveShaperNode ('2x' oversampling FIR filters) and DynamicsCompressorNode
+ * (lookahead pre-delay) for the current browser engine and sample rate.
+ * Cached per sample rate (<1ms one-time probe).
+ */
+export function measureWebAudioNodeLatencies(sampleRate = 44100) {
+  const sr = Number.isFinite(sampleRate) && sampleRate >= 8000 ? Math.round(sampleRate) : 44100;
+  if (latencyProbeCache.has(sr)) {
+    return latencyProbeCache.get(sr);
+  }
+
+  const fallbackWaveShaper2x = 128;
+  const fallbackCompressor = Math.round(0.006 * sr);
+  const OfflineCtx = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+
+  if (!OfflineCtx) {
+    const res = Promise.resolve({
+      waveShaper2xSamples: fallbackWaveShaper2x,
+      compressorSamples: fallbackCompressor,
+    });
+    latencyProbeCache.set(sr, res);
+    return res;
+  }
+
+  const probePromise = (async () => {
+    const wsFrames = Math.max(768, Math.ceil(0.02 * sr));
+    const compFrames = Math.max(1024, Math.ceil(0.03 * sr));
+
+    const [waveShaper2xSamples, compressorSamples] = await Promise.all([
+      probeImpulseLatencySamples(
+        OfflineCtx,
+        sr,
+        (ctx, src, dst) => {
+          const ws = ctx.createWaveShaper();
+          ws.curve = new Float32Array([-1, 0, 1]);
+          ws.oversample = '2x';
+          src.connect(ws);
+          ws.connect(dst);
+        },
+        wsFrames,
+        fallbackWaveShaper2x
+      ),
+      probeImpulseLatencySamples(
+        OfflineCtx,
+        sr,
+        (ctx, src, dst) => {
+          const comp = ctx.createDynamicsCompressor();
+          comp.threshold.value = -2.0;
+          comp.knee.value = 6.0;
+          comp.ratio.value = 12.0;
+          comp.attack.value = 0.002;
+          comp.release.value = 0.085;
+          src.connect(comp);
+          comp.connect(dst);
+        },
+        compFrames,
+        fallbackCompressor
+      ),
+    ]);
+
+    return { waveShaper2xSamples, compressorSamples };
+  })();
+
+  latencyProbeCache.set(sr, probePromise);
+  return probePromise;
+}
+

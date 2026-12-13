@@ -17,7 +17,7 @@
  *   - Equal-power A/B Blend crossfade, Analog Glue Drive, Peak-safe Auto-Normalize
  */
 
-import { createBiquad, createReverbImpulse } from './dsp-utils.js';
+import { createBiquad, createReverbImpulse, measureWebAudioNodeLatencies } from './dsp-utils.js';
 import {
   computeEnvelopeParams,
   createEchoBus,
@@ -426,8 +426,16 @@ export async function bakePadToBuffer(engine, padOrParams, rawBuffer, bpm = 116)
       tailSec = Math.max(tailSec, Math.min(3.5, dottedEighth * 5));
     }
 
+    const hasPadDrive = (pad.drive || 0) > 0.015;
+    let padLatencySamples = 0;
+    if (hasPadDrive) {
+      const { waveShaper2xSamples } = await measureWebAudioNodeLatencies(sr);
+      padLatencySamples = waveShaper2xSamples;
+    }
+    const padLatencySec = padLatencySamples / sr;
+
     const totalSec = Math.min(MAX_LAYER_SEC, Math.max(0.05, env.totalDur + tailSec));
-    const totalSamples = Math.max(64, Math.ceil(totalSec * sr));
+    const totalSamples = Math.max(64, Math.ceil(totalSec * sr) + padLatencySamples);
     const offline = new OfflineCtx(2, totalSamples, sr);
 
     const masterInput = offline.createGain();
@@ -455,28 +463,32 @@ export async function bakePadToBuffer(engine, padOrParams, rawBuffer, bpm = 116)
       buffer: rawBuffer,
       startTime: 0,
       velocity: 1,
+      driveLatencySec: padLatencySec,
     });
 
     const rendered = await offline.startRendering();
 
-    // Trim trailing silence below -64 dBFS (leaving 24ms breathing room)
+    // Remove deterministic WaveShaper 2x oversampling delay and trim trailing silence below -64 dBFS
     const chL = rendered.getChannelData(0);
     const chR = rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : chL;
+    const startSample = Math.min(padLatencySamples, Math.max(0, rendered.length - 64));
+    const availableLen = rendered.length - startSample;
     const threshold = 0.00063; // ~ -64 dBFS
-    let lastLoud = Math.min(rendered.length - 1, Math.ceil(env.totalDur * sr));
-    for (let i = rendered.length - 1; i > lastLoud; i--) {
-      if (Math.abs(chL[i]) > threshold || Math.abs(chR[i]) > threshold) {
+    let lastLoud = Math.min(availableLen - 1, Math.ceil(env.totalDur * sr));
+    for (let i = availableLen - 1; i > lastLoud; i--) {
+      const idx = startSample + i;
+      if (Math.abs(chL[idx]) > threshold || Math.abs(chR[idx]) > threshold) {
         lastLoud = i;
         break;
       }
     }
-    const trimmedLen = Math.min(rendered.length, Math.max(64, lastLoud + Math.ceil(0.024 * sr)));
-    if (trimmedLen >= rendered.length - 128) return rendered;
+    const trimmedLen = Math.min(availableLen, Math.max(64, lastLoud + Math.ceil(0.024 * sr)));
+    if (startSample === 0 && trimmedLen >= rendered.length - 128) return rendered;
 
     const ctx = engine.ensureContext();
     const out = ctx.createBuffer(2, trimmedLen, rendered.sampleRate);
-    out.getChannelData(0).set(chL.subarray(0, trimmedLen));
-    out.getChannelData(1).set(chR.subarray(0, trimmedLen));
+    out.getChannelData(0).set(chL.subarray(startSample, startSample + trimmedLen));
+    out.getChannelData(1).set(chR.subarray(startSample, startSample + trimmedLen));
     return out;
   } catch (_) {
     return rawBuffer;

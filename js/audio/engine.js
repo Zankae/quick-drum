@@ -125,10 +125,15 @@ export function schedulePadVoice({
   velocity = 1,
   chokeRegistry = null,
   overrides = null,
+  driveLatencySec = 0,
 }) {
   if (!buffer || !pad) return null;
 
   const when = Math.max(startTime, ctx.currentTime);
+  const hasDrive = (pad.drive || 0) > 0.015;
+  const effDriveLatency =
+    hasDrive && Number.isFinite(driveLatencySec) && driveLatencySec > 1e-6 ? driveLatencySec : 0;
+  const audibleWhen = when + effDriveLatency;
   const playBuf = pad.reverse ? getReversedBuffer(ctx, buffer) : buffer;
 
   // Choke any active voices in the same mute group (e.g., Closed HH chokes Open HH)
@@ -136,7 +141,7 @@ export function schedulePadVoice({
     const activeList = chokeRegistry.get(pad.choke);
     if (activeList && activeList.length) {
       for (const v of activeList) {
-        v.chokeAt(when);
+        v.chokeAt(audibleWhen);
       }
       activeList.length = 0;
     }
@@ -174,7 +179,7 @@ export function schedulePadVoice({
   }
 
   // 2. Warm Analog Drive / Saturation
-  if ((pad.drive || 0) > 0.015) {
+  if (hasDrive) {
     const shaper = ctx.createWaveShaper();
     shaper.curve = getDriveCurve(pad.drive);
     shaper.oversample = '2x';
@@ -217,7 +222,10 @@ export function schedulePadVoice({
   if (envParams.atk <= 0.0005) curve[0] = velGain;
   curve[numPts - 1] = 0;
 
-  envGain.gain.setValueCurveAtTime(curve, when, envDur);
+  if (effDriveLatency > 0) {
+    envGain.gain.setValueAtTime(envParams.atk > 0.0005 ? 0 : velGain, when);
+  }
+  envGain.gain.setValueCurveAtTime(curve, audibleWhen, envDur);
 
   const effectiveStopSec = Math.min(playDurSec, envDur + 0.008);
 

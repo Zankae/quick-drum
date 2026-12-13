@@ -131,18 +131,60 @@ function computeTapeModParams(tape) {
 
 /**
  * Returns the deterministic audio latency (in seconds) introduced by
- * enabled Master FX stages (DynamicsCompressor lookahead + Tape center delay).
+ * enabled Master FX stages:
+ *   - Bus Compressor lookahead
+ *   - Tape 2x oversampling WaveShaper FIR delay
+ *   - Tape modulated DelayNode (exact instantaneous LFO delay when atTimeSec is supplied,
+ *     or mean centerDelay otherwise)
  */
-export function getMasterFxLatencySec(fxState) {
+export function getMasterFxLatencySec(
+  fxState,
+  {
+    sampleRate = 44100,
+    atTimeSec = null,
+    compressorLatencySec = DYNAMICS_COMPRESSOR_LOOKAHEAD_SEC,
+    waveShaper2xLatencySec = null,
+  } = {}
+) {
   if (!fxState || typeof fxState !== 'object') return 0;
   const s = cloneMasterFx(fxState);
   if (s.bypassed) return 0;
+
+  const sr = Number.isFinite(sampleRate) && sampleRate >= 8000 ? sampleRate : 44100;
+  const compLat = Number.isFinite(compressorLatencySec)
+    ? Math.max(0, compressorLatencySec)
+    : DYNAMICS_COMPRESSOR_LOOKAHEAD_SEC;
+  const ws2xLat = Number.isFinite(waveShaper2xLatencySec)
+    ? Math.max(0, waveShaper2xLatencySec)
+    : 128 / sr;
+
   let latency = 0;
   if (s.comp.enabled) {
-    latency += DYNAMICS_COMPRESSOR_LOOKAHEAD_SEC;
+    latency += compLat;
   }
-  if (s.tape.enabled && s.tape.wow > 0.001) {
-    latency += computeTapeModParams(s.tape).centerDelay;
+  if (s.tape.enabled) {
+    latency += ws2xLat;
+    if (s.tape.wow > 0.001) {
+      const { wowDepth, flutterDepth, centerDelay } = computeTapeModParams(s.tape);
+      if (Number.isFinite(atTimeSec)) {
+        // Solve exact exit time tOut through tapeDelay where tOut - d(tOut) = tIn
+        const isCass = s.tape.mode === 'cassette';
+        const fWow = isCass ? 0.85 : 0.52;
+        const fFlut = isCass ? 7.4 : 5.6;
+        const tIn = atTimeSec + latency;
+        let tOut = tIn + centerDelay;
+        for (let iter = 0; iter < 6; iter++) {
+          const d =
+            centerDelay +
+            wowDepth * Math.sin(2 * Math.PI * fWow * tOut) +
+            flutterDepth * Math.sin(2 * Math.PI * fFlut * tOut);
+          tOut = tIn + Math.max(0, d);
+        }
+        latency += Math.max(0, tOut - tIn);
+      } else {
+        latency += centerDelay;
+      }
+    }
   }
   return latency;
 }

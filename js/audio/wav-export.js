@@ -5,11 +5,10 @@
  */
 
 import { deterministicProbRoll } from '../state/sequencer.js';
-import { createReverbImpulse } from './dsp-utils.js';
+import { createReverbImpulse, measureWebAudioNodeLatencies } from './dsp-utils.js';
 import { computeEnvelopeParams, createEchoBus, schedulePadVoice } from './engine.js';
 import { attachOfflineMasterFx, getMasterFxLatencySec } from './master-fx.js';
 
-const LIMITER_LOOKAHEAD_SEC = 0.006;
 const MAX_WARMUP_CYCLES = 6;
 const MAX_WARMUP_SEC = 8.0;
 
@@ -136,12 +135,24 @@ export async function renderLoopToAudioBuffer({
   const warmupCycles = Math.max(1, Math.min(maxWarmupCycles, neededWarmupCycles));
   const totalCycles = warmupCycles + captureCycles;
 
-  // Compensate for deterministic Web Audio lookahead/delay latency so beat 1 lands on sample 0
-  const latencySec = LIMITER_LOOKAHEAD_SEC + getMasterFxLatencySec(fxState);
-  const latencySamples = Math.round(latencySec * sr);
-  const warmupSamples = Math.round(warmupCycles * loopDur * sr);
-  const trailingPadSamples = Math.ceil((latencySec + 0.15) * sr);
-  const totalSamples = warmupSamples + loopSamples + trailingPadSamples;
+  // Measure exact browser DSP latency (limiter, bus comp, Tape 2x, & per-pad Drive 2x)
+  // so Beat 1 lands on sample 0 with zero cumulative drift across repeated resamples
+  const { waveShaper2xSamples, compressorSamples } = await measureWebAudioNodeLatencies(sr);
+  const limiterLatencySec = compressorSamples / sr;
+  const waveShaper2xSec = waveShaper2xSamples / sr;
+  const warmupSec = warmupCycles * loopDur;
+  const masterFxLatencySec = getMasterFxLatencySec(fxState, {
+    sampleRate: sr,
+    atTimeSec: warmupSec,
+    compressorLatencySec: limiterLatencySec,
+    waveShaper2xLatencySec: waveShaper2xSec,
+  });
+  const extractStartTarget = Math.max(
+    0,
+    Math.round((warmupSec + masterFxLatencySec + limiterLatencySec) * sr)
+  );
+  const trailingPadSamples = Math.ceil(0.15 * sr);
+  const totalSamples = extractStartTarget + loopSamples + trailingPadSamples;
 
   const offline = new OfflineCtx(2, totalSamples, sr);
 
@@ -184,6 +195,9 @@ export async function renderLoopToAudioBuffer({
       const buf = bufferMap.get(ev.padIndex);
       if (!pad || !buf) continue;
 
+      const padDriveLatencySec = (pad.drive || 0) > 0.015 ? waveShaper2xSec : 0;
+      const eventStart = Math.max(0, baseTime + ev.time - padDriveLatencySec);
+
       schedulePadVoice({
         ctx: offline,
         masterInput,
@@ -191,10 +205,11 @@ export async function renderLoopToAudioBuffer({
         echoInput,
         pad,
         buffer: buf,
-        startTime: baseTime + ev.time,
+        startTime: eventStart,
         velocity: ev.velocity,
         chokeRegistry,
         overrides: ev.overrides || null,
+        driveLatencySec: padDriveLatencySec,
       });
     }
   }
@@ -202,7 +217,7 @@ export async function renderLoopToAudioBuffer({
   const rendered = await offline.startRendering();
   const extractStart = Math.max(
     0,
-    Math.min(rendered.length - loopSamples, warmupSamples + latencySamples)
+    Math.min(rendered.length - loopSamples, extractStartTarget)
   );
 
   // Extract exact loopSamples stereo slice so beat 1 begins cleanly at sample 0
@@ -282,8 +297,16 @@ export async function renderPadToAudioBuffer({ pad, buffer, bpm = 116, sampleRat
     hasPadEcho ? Math.min(4.5, Math.max(2.0, dottedEighth * 6)) : 0
   );
 
+  const hasPadDrive = (pad.drive || 0) > 0.015;
+  let padLatencySamples = 0;
+  if (hasPadDrive) {
+    const { waveShaper2xSamples } = await measureWebAudioNodeLatencies(sr);
+    padLatencySamples = waveShaper2xSamples;
+  }
+  const padLatencySec = padLatencySamples / sr;
+
   const totalDurSec = Math.min(30, Math.max(0.02, dryDurSec + tailSec + 0.015));
-  const totalSamples = Math.max(64, Math.ceil(totalDurSec * sr));
+  const totalSamples = Math.max(64, Math.ceil(totalDurSec * sr) + padLatencySamples);
   const offline = new OfflineCtx(2, totalSamples, sr);
 
   const masterInput = offline.createGain();
@@ -312,34 +335,40 @@ export async function renderPadToAudioBuffer({ pad, buffer, bpm = 116, sampleRat
     buffer,
     startTime: 0,
     velocity: 1,
+    driveLatencySec: padLatencySec,
   });
 
   const rendered = await offline.startRendering();
   const chL = rendered.getChannelData(0);
   const chR = rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : chL;
 
+  const startSample = Math.min(padLatencySamples, Math.max(0, rendered.length - 64));
+  const availableLen = rendered.length - startSample;
+
   // Determine tight musical end sample (exact dry duration if no FX tail; auto-trim trailing silence if reverb/echo)
-  const dryEndSample = Math.min(rendered.length, Math.max(64, Math.round(dryDurSec * sr)));
+  const dryEndSample = Math.min(availableLen, Math.max(64, Math.round(dryDurSec * sr)));
   let finalLen = dryEndSample;
 
   if (tailSec > 0) {
     const silenceFloor = 0.0005; // ~ -66 dBFS
     let lastAudible = dryEndSample - 1;
-    for (let i = rendered.length - 1; i >= dryEndSample; i--) {
-      if (Math.abs(chL[i]) > silenceFloor || Math.abs(chR[i]) > silenceFloor) {
+    for (let i = availableLen - 1; i >= dryEndSample; i--) {
+      const idx = startSample + i;
+      if (Math.abs(chL[idx]) > silenceFloor || Math.abs(chR[idx]) > silenceFloor) {
         lastAudible = i;
         break;
       }
     }
     const fadeTail = Math.round(0.01 * sr);
-    finalLen = Math.min(rendered.length, Math.max(dryEndSample, lastAudible + fadeTail));
+    finalLen = Math.min(availableLen, Math.max(dryEndSample, lastAudible + fadeTail));
   }
 
   // Soft peak safeguard only if output exceeds 0.99 (prevents harsh 16-bit WAV clipping without altering normal hits)
   let peak = 0;
   for (let i = 0; i < finalLen; i++) {
-    const aL = Math.abs(chL[i]);
-    const aR = Math.abs(chR[i]);
+    const idx = startSample + i;
+    const aL = Math.abs(chL[idx]);
+    const aR = Math.abs(chR[idx]);
     if (aL > peak) peak = aL;
     if (aR > peak) peak = aR;
   }
@@ -349,12 +378,13 @@ export async function renderPadToAudioBuffer({ pad, buffer, bpm = 116, sampleRat
   const outL = out.getChannelData(0);
   const outR = out.getChannelData(1);
   if (scale === 1) {
-    outL.set(chL.subarray(0, finalLen));
-    outR.set(chR.subarray(0, finalLen));
+    outL.set(chL.subarray(startSample, startSample + finalLen));
+    outR.set(chR.subarray(startSample, startSample + finalLen));
   } else {
     for (let i = 0; i < finalLen; i++) {
-      outL[i] = chL[i] * scale;
-      outR[i] = chR[i] * scale;
+      const idx = startSample + i;
+      outL[i] = chL[idx] * scale;
+      outR[i] = chR[idx] * scale;
     }
   }
 
