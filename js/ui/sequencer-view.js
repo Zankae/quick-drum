@@ -1127,7 +1127,7 @@ export class SequencerView {
       row.style.setProperty('--track-led', `var(${ledVar})`);
       row.dataset.padIndex = String(padIdx);
 
-      // Left Track Header: Audition / Select / Long-Press Edit + Mute / Solo
+      // Left Track Header: Top = Pad Name (full width), Bottom = Public Cloud + M / S
       const head = document.createElement('div');
       head.className = 'seq-track-head';
 
@@ -1140,7 +1140,6 @@ export class SequencerView {
       idBtn.innerHTML = `
         <span class="seq-track-led" aria-hidden="true"></span>
         <span class="seq-track-name"></span>
-        ${isPublic ? `<span class="seq-track-cloud" aria-hidden="true">${ICONS.publicCloud}</span>` : ''}
       `;
       idBtn.querySelector('.seq-track-name').textContent = padName;
 
@@ -1198,6 +1197,24 @@ export class SequencerView {
         }
       });
 
+      const subRow = document.createElement('div');
+      subRow.className = 'seq-track-sub';
+      subRow.addEventListener('click', (e) => {
+        if (e.target.closest('.seq-ms-btn')) return;
+        this._selectTrack(padIdx);
+        if (loaded) {
+          this.onAuditionPad(padIdx);
+        }
+      });
+
+      if (isPublic) {
+        const cloudEl = document.createElement('span');
+        cloudEl.className = 'seq-track-cloud';
+        cloudEl.setAttribute('aria-hidden', 'true');
+        cloudEl.innerHTML = ICONS.publicCloud;
+        subRow.appendChild(cloudEl);
+      }
+
       const mixWrap = document.createElement('div');
       mixWrap.className = 'seq-track-mix';
 
@@ -1231,8 +1248,9 @@ export class SequencerView {
 
       mixWrap.appendChild(muteBtn);
       mixWrap.appendChild(soloBtn);
+      subRow.appendChild(mixWrap);
       head.appendChild(idBtn);
-      head.appendChild(mixWrap);
+      head.appendChild(subRow);
 
       // Right Step Grid Columns (swipe-to-paint!)
       const stepsWrap = document.createElement('div');

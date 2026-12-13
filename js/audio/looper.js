@@ -656,6 +656,34 @@ export class Looper {
   }
 
   /**
+   * Removes all scheduled events belonging to a specific pad (e.g. when resampling a full beat onto it).
+   * Transitions cleanly to idle if no events remain on any pad.
+   */
+  clearPadEvents(padIndex) {
+    if (padIndex < 0 || padIndex >= 9 || !this.events.length) return false;
+    const nextEvents = this.events.filter((ev) => ev.padIndex !== padIndex);
+    if (nextEvents.length === this.events.length) return false;
+    this.events = nextEvents;
+    if (this.events.length === 0) {
+      this.state = 'idle';
+      this.loopDuration = 0;
+      this.bpmLocked = false;
+      this.recordedWithMetronome = false;
+      this.sectionLoop = null;
+      this.currentTakeId = 0;
+      this.closingTargetDuration = 0;
+      this._closingPlaybackArmed = false;
+      this._metroRunning = false;
+      this._metroLastLoopBeatAbs = -1;
+      this._cancelMetronomeOutput();
+      this._stopTimer();
+    }
+    this._emit();
+    this._emitLoopChange(true);
+    return true;
+  }
+
+  /**
    * Produces a compact, JSON-serializable snapshot of the active timeline loop & transport mode
    * so live pad recordings, overdubs, quantize, and sync mode survive full app restarts.
    */

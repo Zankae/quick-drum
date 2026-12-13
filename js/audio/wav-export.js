@@ -76,9 +76,16 @@ export function encodeAudioBufferToWavBlob(audioBuffer) {
 }
 
 /**
- * Render loop events offline into a downloadable .wav Blob.
+ * Render loop events offline into an exact, seamlessly-wrapped stereo AudioBuffer.
  */
-export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = null, sampleRate = 44100, cycles = 1 }) {
+export async function renderLoopToAudioBuffer({
+  loopData,
+  pads,
+  getPadBuffer,
+  fxState = null,
+  sampleRate = 44100,
+  cycles = 1,
+}) {
   if (!loopData || !loopData.duration || !loopData.events.length) {
     throw new Error('No loop to export');
   }
@@ -197,8 +204,29 @@ export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = 
     0,
     Math.min(rendered.length - loopSamples, warmupSamples + latencySamples)
   );
-  const wavArrayBuffer = encodeWav16(rendered, extractStart, loopSamples);
-  return new Blob([wavArrayBuffer], { type: 'audio/wav' });
+
+  // Extract exact loopSamples stereo slice so beat 1 begins cleanly at sample 0
+  const sliced = offline.createBuffer(2, loopSamples, sr);
+  const srcL = rendered.getChannelData(0);
+  const srcR = rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : srcL;
+  sliced.getChannelData(0).set(srcL.subarray(extractStart, extractStart + loopSamples));
+  sliced.getChannelData(1).set(srcR.subarray(extractStart, extractStart + loopSamples));
+  return sliced;
+}
+
+/**
+ * Render loop events offline into a downloadable .wav Blob.
+ */
+export async function renderLoopToWav({ loopData, pads, getPadBuffer, fxState = null, sampleRate = 44100, cycles = 1 }) {
+  const audioBuffer = await renderLoopToAudioBuffer({
+    loopData,
+    pads,
+    getPadBuffer,
+    fxState,
+    sampleRate,
+    cycles,
+  });
+  return encodeAudioBufferToWavBlob(audioBuffer);
 }
 
 /**

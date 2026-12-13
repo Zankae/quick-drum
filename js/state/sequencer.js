@@ -338,6 +338,23 @@ export function clearTrack(pattern, padIndex) {
   }
 }
 
+/**
+ * Completely initializes a pad's sequencer presence across all pattern slots (A/B/C/D)
+ * and all 64 steps, and resets its Mute/Solo state (used when resampling a beat onto a pad).
+ */
+export function resetSequencerPad(state, padIndex) {
+  if (!state || padIndex < 0 || padIndex >= 9) return;
+  for (const slot of PATTERN_SLOTS) {
+    const track = state.patterns?.[slot]?.tracks?.[padIndex];
+    if (!track || !Array.isArray(track.steps)) continue;
+    for (let s = 0; s < MAX_STEPS; s++) {
+      track.steps[s] = null;
+    }
+  }
+  if (Array.isArray(state.muted)) state.muted[padIndex] = false;
+  if (Array.isArray(state.soloed)) state.soloed[padIndex] = false;
+}
+
 export function clearPattern(pattern) {
   if (!pattern) return;
   for (let t = 0; t < 9; t++) {

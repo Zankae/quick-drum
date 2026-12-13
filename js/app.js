@@ -7,7 +7,12 @@
 import { AudioEngine } from './audio/engine.js';
 import { Looper } from './audio/looper.js';
 import { cloneMasterFx, createDefaultMasterFx } from './audio/master-fx.js';
-import { downloadWavBlob, encodeAudioBufferToWavBlob, renderLoopToWav } from './audio/wav-export.js';
+import {
+  downloadWavBlob,
+  encodeAudioBufferToWavBlob,
+  renderLoopToAudioBuffer,
+  renderLoopToWav,
+} from './audio/wav-export.js';
 import {
   computeAudioHash,
   deletePublicPresetFromGitHub,
@@ -45,6 +50,7 @@ import {
   importLooperEventsToPattern,
   mergeLiveEventsIntoPattern,
   patternHasSteps,
+  resetSequencerPad,
   sequencerHasAnySteps,
   serializeSequencerState,
   swapSequencerPads,
@@ -60,6 +66,7 @@ import {
   saveSampleBlob,
   saveUserPreset,
 } from './state/storage.js';
+import { BeatExportModal } from './ui/beat-export-modal.js';
 import { DrumSynthView } from './ui/drum-synth-view.js';
 import { ICONS } from './ui/icons.js';
 import { initAutoMarquee } from './ui/marquee-utils.js';
@@ -157,6 +164,7 @@ class QuickDrumApp {
     this._initSettings();
     this._initEditor();
     this._initSoundSaveModal();
+    this._initBeatExportModal();
     this._initSynth();
     this._initCombiner();
     this._initFx();
@@ -201,6 +209,7 @@ class QuickDrumApp {
     this.fxViewEl = document.getElementById('fx-view');
     this.seqViewEl = document.getElementById('seq-view');
     this.synthSaveBackdrop = document.getElementById('synth-save-backdrop');
+    this.beatExportBackdrop = document.getElementById('beat-export-backdrop');
     this.combinePickerBackdrop = document.getElementById('combine-picker-backdrop');
     this.syncBackdrop = document.getElementById('sync-backdrop');
 
@@ -326,6 +335,7 @@ class QuickDrumApp {
     this._closePresetPopover();
     if (this.editor.isOpen) this.editor.close();
     if (this.soundSaveModal?.isOpen) this.soundSaveModal.close();
+    if (this.beatExportModal?.isOpen) this.beatExportModal.close();
     if (this.combineView?.isPickerOpen) this.combineView.closePicker();
 
     this.appShell.dataset.view = view;
@@ -2034,6 +2044,20 @@ class QuickDrumApp {
     });
   }
 
+  _initBeatExportModal() {
+    if (!this.beatExportBackdrop) return;
+    this.beatExportModal = new BeatExportModal({
+      backdropEl: this.beatExportBackdrop,
+      getPads: () => this.pads,
+      onDownloadWav: async (name) => {
+        await this.exportWav(name);
+      },
+      onResampleToPad: async (padIndex, name) => {
+        return await this.resampleBeatToPad(padIndex, name);
+      },
+    });
+  }
+
   _initSynth() {
     this.synthView = new DrumSynthView({
       containerEl: this.synthViewEl,
@@ -3694,14 +3718,37 @@ class QuickDrumApp {
   }
 
   // =========================================================================
-  // Export Seamless Loop to .WAV
+  // Export Seamless Loop to .WAV or Resample Beat onto a Pad
   // =========================================================================
 
-  async exportWav() {
+  openBeatExportModal() {
     if (this._isExporting || !this.looper.hasLoop) return;
     const loopData = this.looper.getExportData();
-    if (!loopData) return;
+    if (!loopData) {
+      this._showStatus('MUTED');
+      return;
+    }
+    this._closePresetPopover();
+    if (this.beatExportModal) {
+      this.beatExportModal.open({
+        bpm: loopData.bpm,
+        duration: loopData.duration,
+        cycles: this.appSettings?.exportCycles || 1,
+      });
+    } else {
+      this.exportWav();
+    }
+  }
 
+  async exportWav(customName = null) {
+    if (this._isExporting || !this.looper.hasLoop) return false;
+    const loopData = this.looper.getExportData();
+    if (!loopData) {
+      this._showStatus('MUTED');
+      return false;
+    }
+
+    let exported = false;
     this._isExporting = true;
     this.exportBtn.disabled = true;
     this.exportBtn.classList.add('is-busy');
@@ -3718,10 +3765,18 @@ class QuickDrumApp {
         sampleRate: this.engine.ctx?.sampleRate || 44100,
         cycles,
       });
+      const slug = customName
+        ? customName
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '')
+        : '';
+      const baseName = slug || `quick-drum-${loopData.bpm}bpm`;
       const suffix = cycles > 1 ? `-${cycles}x` : '';
-      const filename = `quick-drum-${loopData.bpm}bpm${suffix}.wav`;
+      const filename = `${baseName}${suffix}.wav`;
       downloadWavBlob(blob, filename);
       this._showStatus('WAV');
+      exported = true;
     } catch (_) {
       this._showStatus('ERROR');
     } finally {
@@ -3731,6 +3786,91 @@ class QuickDrumApp {
       this.exportBtn.disabled = !this.looper.hasLoop;
       this.exportBtn.classList.toggle('is-accent', this.looper.hasLoop);
     }
+    return exported;
+  }
+
+  async resampleBeatToPad(padIndex, name = null) {
+    if (this._isExporting || !this.looper.hasLoop) return false;
+    if (padIndex < 0 || padIndex >= 9) return false;
+    const loopData = this.looper.getExportData();
+    if (!loopData) {
+      this._showStatus('MUTED');
+      return false;
+    }
+
+    let resampled = false;
+    this._isExporting = true;
+    this._sampleOpsInFlight++;
+    this.exportBtn.disabled = true;
+    this.exportBtn.classList.add('is-busy');
+    this.exportBtn.innerHTML = ICONS.spinner;
+
+    try {
+      await this.engine.unlock();
+      // 1. Render 1 exact seamless loop cycle BEFORE mutating the target pad or clearing its steps
+      const audioBuffer = await renderLoopToAudioBuffer({
+        loopData,
+        pads: this.pads,
+        getPadBuffer: (idx) => this.getPadBuffer(idx),
+        fxState: this.masterFxState,
+        sampleRate: this.engine.ctx?.sampleRate || 44100,
+        cycles: 1,
+      });
+
+      const cleanName =
+        (name || `BEAT ${loopData.bpm}BPM`)
+          .trim()
+          .slice(0, MAX_SOUND_NAME_LEN)
+          .toUpperCase() || `BEAT ${loopData.bpm}BPM`;
+
+      const { sampleId } = await this._storeSynthesizedSample(audioBuffer, cleanName);
+
+      // 2. Assign resampled beat onto pad with clean initialized pad parameters (trim, env, FX, choke reset)
+      const existingColor = this.pads[padIndex]?.color || 'amber';
+      this.pads[padIndex] = createDefaultPad(padIndex, {
+        name: cleanName,
+        sourceType: 'custom',
+        visibility: 'private',
+        sampleId,
+        color: existingColor,
+      });
+
+      // 3. Initialize/clear all sequencer hits, per-step locks, mute/solo, and looper events on this pad
+      if (this.seqState) {
+        resetSequencerPad(this.seqState, padIndex);
+        this.looper.setTrackMix(this.seqState.muted, this.seqState.soloed);
+      }
+      this.looper.clearPadEvents(padIndex);
+
+      this._renderSinglePad(padIndex, { refreshSeq: false });
+      if (this.seqView) {
+        this.seqView.setState(this.seqState);
+      }
+      if (this.timeline) this.timeline.draw();
+      if (this.editor && this.editor.isOpen) {
+        this.editor.refresh();
+      }
+
+      this._persistWorkingKit(true, { immediate: true });
+      this._persistSequencerState({ markDirty: true, immediate: true });
+      this._persistWorkingLoop({ immediate: true });
+      this._showStatus('SAMPLED');
+      resampled = true;
+    } catch (_) {
+      this._showStatus('ERROR');
+    } finally {
+      this._sampleOpsInFlight--;
+      this._isExporting = false;
+      this.exportBtn.classList.remove('is-busy');
+      this.exportBtn.innerHTML = ICONS.exportWav;
+      this.exportBtn.disabled = !this.looper.hasLoop;
+      this.exportBtn.classList.toggle('is-accent', this.looper.hasLoop);
+    }
+
+    if (resampled) {
+      this._gcOrphanedSamples().catch(() => {});
+    }
+    return resampled;
   }
 
   // =========================================================================
@@ -3908,8 +4048,8 @@ class QuickDrumApp {
       }
     });
 
-    // Export WAV
-    this.exportBtn.addEventListener('click', () => this.exportWav());
+    // Export / Resample Beat modal
+    this.exportBtn.addEventListener('click', () => this.openBeatExportModal());
 
     // Transport controls
     this.loopBtn.addEventListener('click', async () => {
@@ -4011,6 +4151,7 @@ class QuickDrumApp {
       if (
         this.editor.isOpen ||
         this.soundSaveModal?.isOpen ||
+        this.beatExportModal?.isOpen ||
         this.combineView?.isPickerOpen ||
         this.syncModal.isOpen ||
         this.settingsModal?.isOpen
