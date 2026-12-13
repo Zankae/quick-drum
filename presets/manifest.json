@@ -1,4 +1,352 @@
 {
   "version": 1,
-  "presets": []
+  "presets": [
+    {
+      "id": "pub_kit_1797184745622_kqt1",
+      "name": "Nice beat",
+      "category": "Hip-Hop",
+      "bpm": 77,
+      "pads": [
+        {
+          "index": 0,
+          "name": "FOOTSTEP 1",
+          "sourceType": "public",
+          "visibility": "public",
+          "sampleId": "pub_1797108089820_cxjo",
+          "publicFile": "sounds/pub_1797108089820_cxjo-footstep-1.wav",
+          "color": "amber",
+          "trimStart": 0,
+          "trimEnd": 1,
+          "attack": 0,
+          "hold": 0,
+          "decay": 1,
+          "gain": 0,
+          "pan": 0,
+          "tune": 0,
+          "filter": 0,
+          "resonance": 0,
+          "drive": 0,
+          "crush": 0,
+          "reverb": 0,
+          "echo": 0,
+          "reverse": false,
+          "choke": ""
+        },
+        {
+          "index": 1,
+          "name": "FOOTSTEP 2",
+          "sourceType": "public",
+          "visibility": "public",
+          "sampleId": "pub_1797108371050_16ov",
+          "publicFile": "sounds/pub_1797108371050_16ov-footstep-2.wav",
+          "color": "amber",
+          "trimStart": 0,
+          "trimEnd": 1,
+          "attack": 0,
+          "hold": 0,
+          "decay": 1,
+          "gain": 0,
+          "pan": 0,
+          "tune": 0,
+          "filter": 0,
+          "resonance": 0,
+          "drive": 0,
+          "crush": 0,
+          "reverb": 0,
+          "echo": 0,
+          "reverse": false,
+          "choke": ""
+        },
+        {
+          "index": 2,
+          "name": "FOOTSTEP 3",
+          "sourceType": "public",
+          "visibility": "public",
+          "sampleId": "pub_1797108427967_w11z",
+          "publicFile": "sounds/pub_1797108427967_w11z-footstep-3.wav",
+          "color": "amber",
+          "trimStart": 0,
+          "trimEnd": 1,
+          "attack": 0,
+          "hold": 0,
+          "decay": 1,
+          "gain": 0,
+          "pan": 0,
+          "tune": 0,
+          "filter": 0,
+          "resonance": 0,
+          "drive": 0,
+          "crush": 0,
+          "reverb": 0,
+          "echo": 0,
+          "reverse": false,
+          "choke": ""
+        },
+        {
+          "index": 3,
+          "name": "FOOTSTEP 4",
+          "sourceType": "public",
+          "visibility": "public",
+          "sampleId": "pub_1797108476710_vpcq",
+          "publicFile": "sounds/pub_1797108476710_vpcq-footstep-4.wav",
+          "color": "amber",
+          "trimStart": 0,
+          "trimEnd": 1,
+          "attack": 0,
+          "hold": 0,
+          "decay": 1,
+          "gain": 0,
+          "pan": 0,
+          "tune": 0,
+          "filter": 0,
+          "resonance": 0,
+          "drive": 0,
+          "crush": 0,
+          "reverb": 0,
+          "echo": 0,
+          "reverse": false,
+          "choke": ""
+        },
+        {
+          "index": 4,
+          "name": "FOOTSTEP 5",
+          "sourceType": "public",
+          "visibility": "public",
+          "sampleId": "pub_1797108568058_gbd2",
+          "publicFile": "sounds/pub_1797108568058_gbd2-footstep-5.wav",
+          "color": "amber",
+          "trimStart": 0,
+          "trimEnd": 1,
+          "attack": 0,
+          "hold": 0,
+          "decay": 1,
+          "gain": 0,
+          "pan": 0,
+          "tune": 0,
+          "filter": 0,
+          "resonance": 0,
+          "drive": 0,
+          "crush": 0,
+          "reverb": 0,
+          "echo": 0,
+          "reverse": false,
+          "choke": ""
+        },
+        {
+          "index": 5,
+          "name": "FOOTSTEP 6",
+          "sourceType": "public",
+          "visibility": "public",
+          "sampleId": "pub_1797108614031_iu0u",
+          "publicFile": "sounds/pub_1797108614031_iu0u-footstep-6.wav",
+          "color": "amber",
+          "trimStart": 0,
+          "trimEnd": 1,
+          "attack": 0,
+          "hold": 0,
+          "decay": 1,
+          "gain": 0,
+          "pan": 0,
+          "tune": 0,
+          "filter": 0,
+          "resonance": 0,
+          "drive": 0,
+          "crush": 0,
+          "reverb": 0,
+          "echo": 0,
+          "reverse": false,
+          "choke": ""
+        },
+        {
+          "index": 6,
+          "name": "KICK 1",
+          "sourceType": "public",
+          "visibility": "public",
+          "sampleId": "pub_1797014850383_g8b5",
+          "publicFile": "sounds/pub_1797014850383_g8b5-kick-1.wav",
+          "color": "amber",
+          "trimStart": 0,
+          "trimEnd": 1,
+          "attack": 0,
+          "hold": 0,
+          "decay": 1,
+          "gain": 0,
+          "pan": 0,
+          "tune": 0,
+          "filter": 0,
+          "resonance": 0,
+          "drive": 0,
+          "crush": 0,
+          "reverb": 0,
+          "echo": 0,
+          "reverse": false,
+          "choke": ""
+        },
+        {
+          "index": 7,
+          "name": "SNARE 1",
+          "sourceType": "public",
+          "visibility": "public",
+          "sampleId": "pub_1797184742002_9kbu",
+          "publicFile": "sounds/pub_1797184742002_9kbu-snare-1.wav",
+          "color": "amber",
+          "trimStart": 0,
+          "trimEnd": 1,
+          "attack": 0,
+          "hold": 0,
+          "decay": 1,
+          "gain": 0,
+          "pan": 0,
+          "tune": 0,
+          "filter": 0,
+          "resonance": 0,
+          "drive": 0,
+          "crush": 0,
+          "reverb": 0,
+          "echo": 0,
+          "reverse": false,
+          "choke": ""
+        },
+        {
+          "index": 8,
+          "name": "HIHAT 1",
+          "sourceType": "public",
+          "visibility": "public",
+          "sampleId": "pub_1797015332131_m20f",
+          "publicFile": "sounds/pub_1797015332131_m20f-hihat-1.wav",
+          "color": "amber",
+          "trimStart": 0,
+          "trimEnd": 1,
+          "attack": 0,
+          "hold": 0,
+          "decay": 1,
+          "gain": 0,
+          "pan": 0,
+          "tune": 0,
+          "filter": 0,
+          "resonance": 0,
+          "drive": 0,
+          "crush": 0,
+          "reverb": 0,
+          "echo": 0,
+          "reverse": false,
+          "choke": ""
+        }
+      ],
+      "masterFx": {
+        "bypassed": false,
+        "eq": {
+          "enabled": true,
+          "hpf": 20,
+          "lpf": 20000,
+          "lowGain": 7,
+          "lowFreq": 90,
+          "lowMidGain": 0,
+          "lowMidFreq": 450,
+          "highMidGain": 0,
+          "highMidFreq": 2500,
+          "highGain": 9,
+          "highFreq": 6601.047835728921
+        },
+        "comp": {
+          "enabled": true,
+          "threshold": -20,
+          "ratio": 4,
+          "attack": 0.008,
+          "release": 0.12,
+          "makeup": 3
+        },
+        "tape": {
+          "enabled": true,
+          "mode": "cassette",
+          "drive": 0.07940476940524194,
+          "wow": 0.28,
+          "hiss": 0.5393049080141129,
+          "age": 1
+        },
+        "reverb": {
+          "enabled": true,
+          "mix": 0.3018368038054436,
+          "decay": 0.16675349681843987,
+          "hpf": 226.93489128538627,
+          "damp": 14000,
+          "preDelay": 0.012
+        }
+      },
+      "sequencer": {
+        "activeSlot": "A",
+        "patterns": {
+          "A": {
+            "bars": 1,
+            "swing": 54.75,
+            "tracks": {
+              "6": {
+                "0": {
+                  "vel": 0.899,
+                  "nudge": -0.0061
+                },
+                "6": {
+                  "vel": 0.777,
+                  "nudge": -0.0025
+                },
+                "7": {
+                  "vel": 0.935,
+                  "nudge": 0.0655
+                },
+                "14": {
+                  "vel": 0.921,
+                  "nudge": 0.0164
+                }
+              },
+              "7": {
+                "4": {
+                  "vel": 0.919,
+                  "nudge": -0.0145
+                },
+                "12": {
+                  "vel": 0.852,
+                  "nudge": 0.0095
+                }
+              },
+              "8": {
+                "0": {
+                  "vel": 0.823,
+                  "nudge": -0.0174
+                },
+                "2": {
+                  "vel": 0.917,
+                  "nudge": -0.0509
+                },
+                "4": {
+                  "vel": 0.899,
+                  "nudge": -0.062
+                },
+                "6": {
+                  "vel": 0.897
+                },
+                "8": {
+                  "vel": 0.785,
+                  "nudge": 0.0579
+                },
+                "10": {
+                  "vel": 0.846,
+                  "nudge": 0.05
+                },
+                "12": {
+                  "vel": 0.791,
+                  "nudge": 0.0414
+                },
+                "14": {
+                  "vel": 0.853,
+                  "nudge": -0.0723
+                }
+              }
+            }
+          }
+        }
+      },
+      "publishedAt": 1797184745622,
+      "updatedAt": 1797184745622
+    }
+  ]
 }
