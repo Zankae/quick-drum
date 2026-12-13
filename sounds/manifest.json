@@ -120,6 +120,17 @@
       "color": "amber",
       "choke": "",
       "publishedAt": 1797108615581
+    },
+    {
+      "id": "pub_1797184742002_9kbu",
+      "name": "SNARE 1",
+      "shortLabel": "SNARE 1",
+      "category": "Snares",
+      "file": "sounds/pub_1797184742002_9kbu-snare-1.wav",
+      "sha256": "b84748ea484e823e9fe25b2212872a596244de7e1411d8876f28503c8c95ad5e",
+      "color": "amber",
+      "choke": "",
+      "publishedAt": 1797184744151
     }
   ]
 }
